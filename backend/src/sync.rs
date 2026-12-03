@@ -290,6 +290,40 @@ pub struct SyncReport {
     pub intermarket_symbols: Vec<String>,
     pub intermarket_rows: Vec<(String, usize)>,
     pub btc_candles_total: i64,
+    /// Hasil refresh candle BTC harian (Binance klines) pada run ini.
+    /// `None` = jalur ini tidak menyentuh OHLCV.
+    #[serde(default)]
+    pub btc_ohlcv_outcome: Option<MetricFetchOutcome>,
+    /// Tanggal candle terakhir di DB SETELAH run ini (untuk audit kesegaran).
+    #[serde(default)]
+    pub btc_last_candle: Option<NaiveDate>,
+}
+
+/// Jendela lookback minimum (hari) untuk refresh candle inkremental.
+pub const MIN_OHLCV_LOOKBACK_DAYS: i64 = 5;
+
+/// Batas atas lookback agar gap ekstrem tidak menarik ribuan hari diam-diam.
+pub const MAX_OHLCV_LOOKBACK_DAYS: i64 = 365;
+
+/// Hitung berapa hari ke belakang yang harus di-fetch untuk menutup gap candle.
+///
+/// Kenapa perlu: jalur inkremental dulu hanya mengambil 5 hari ke belakang, sehingga
+/// bila cron mati lebih lama dari itu (atau DB tidak pernah disentuh), candle yang
+/// terlewat TIDAK pernah terisi dan dashboard membeku di tanggal lama tanpa error.
+/// Lookback karena itu mengikuti gap riil + margin 2 hari (candle parsial + zona waktu).
+pub fn ohlcv_refresh_lookback_days(last_candle: Option<NaiveDate>, today: NaiveDate) -> i64 {
+    match last_candle {
+        Some(last) => {
+            let gap = (today - last).num_days();
+            if gap <= 0 {
+                // Clock skew atau candle hari ini: jendela minimum sudah cukup.
+                MIN_OHLCV_LOOKBACK_DAYS
+            } else {
+                (gap + 2).clamp(MIN_OHLCV_LOOKBACK_DAYS, MAX_OHLCV_LOOKBACK_DAYS)
+            }
+        }
+        None => MIN_OHLCV_LOOKBACK_DAYS,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -345,7 +379,17 @@ impl SyncReport {
         let cm = summarize_metric_outcomes(&self.coinmetrics_outcomes);
         let bg = summarize_metric_outcomes(&self.bgeometrics_outcomes);
         let intermarket_total_rows: usize = self.intermarket_rows.iter().map(|(_, n)| *n).sum();
-        let has_critical_errors = cm.failed > 0 || bg.failed > 0;
+        let btc_ohlcv_failed = self
+            .btc_ohlcv_outcome
+            .as_ref()
+            .map(|o| o.status == FetchStatus::Error || o.status == FetchStatus::RateLimited)
+            .unwrap_or(false);
+        let btc_ohlcv_rows = self
+            .btc_ohlcv_outcome
+            .as_ref()
+            .map(|o| o.rows)
+            .unwrap_or(0);
+        let has_critical_errors = cm.failed > 0 || bg.failed > 0 || btc_ohlcv_failed;
         SyncSummary {
             sync_date: self.sync_date,
             coinmetrics_ok: cm.ok,
@@ -358,6 +402,9 @@ impl SyncReport {
             intermarket_symbols: self.intermarket_symbols.len(),
             intermarket_total_rows,
             btc_candles_total: self.btc_candles_total,
+            btc_ohlcv_rows,
+            btc_ohlcv_failed,
+            btc_last_candle: self.btc_last_candle,
             has_critical_errors,
         }
     }
@@ -378,12 +425,50 @@ pub struct SyncSummary {
     pub intermarket_symbols: usize,
     pub intermarket_total_rows: usize,
     pub btc_candles_total: i64,
+    /// Baris candle BTC yang ditulis/disentuh oleh refresh OHLCV run ini.
+    #[serde(default)]
+    pub btc_ohlcv_rows: usize,
+    /// True bila refresh candle BTC gagal → dashboard menyajikan harga basi.
+    #[serde(default)]
+    pub btc_ohlcv_failed: bool,
+    /// Tanggal candle terakhir setelah run (indikator kesegaran yang sebenarnya).
+    #[serde(default)]
+    pub btc_last_candle: Option<NaiveDate>,
     pub has_critical_errors: bool,
 }
 
 // ---------------------------------------------------------------------------
 // Async orchestration (butuh DB & jaringan)
 // ---------------------------------------------------------------------------
+
+/// Refresh candle BTC harian (OHLCV) untuk menutup gap sejak candle terakhir.
+///
+/// Kenapa ada: jalur inkremental dulu TIDAK pernah menyentuh `btc_daily_ohlcv`,
+/// hanya on-chain + intermarket. Akibatnya candle BTC membeku di tanggal terakhir
+/// bootstrap dan seluruh indikator harga ikut basi tanpa error yang terlihat.
+///
+/// - `lookback_days` dihitung oleh `ohlcv_refresh_lookback_days` (gap riil + margin).
+/// - Kegagalan dikembalikan sebagai `MetricFetchOutcome::failed`, bukan ditelan:
+///   pemanggil menaikkannya ke `has_critical_errors` agar cron exit non-zero.
+pub async fn refresh_btc_ohlcv(
+    pool: &SqlitePool,
+    config: &AppConfig,
+    http: &Client,
+    last_candle: Option<NaiveDate>,
+    today: NaiveDate,
+) -> (MetricFetchOutcome, Option<NaiveDate>) {
+    let lookback = ohlcv_refresh_lookback_days(last_candle, today);
+    let outcome = match crate::bootstrap::update_recent(pool, config, http, lookback).await {
+        Ok(rep) => MetricFetchOutcome::ok("BTCUSDT klines", rep.klines_rows),
+        Err(e) => MetricFetchOutcome::failed("BTCUSDT klines", None, e.to_string()),
+    };
+    let after = db::candle_bounds(pool)
+        .await
+        .ok()
+        .and_then(|b| b.last_date)
+        .and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok());
+    (outcome, after)
+}
 
 /// Jalankan sinkronisasi penuh on-chain + intermarket.
 /// - CoinMetrics: `fetch_full_history` dari `config.bootstrap_start` (tanpa API key).
@@ -404,6 +489,8 @@ pub async fn run_full_sync(
         intermarket_symbols: Vec::new(),
         intermarket_rows: Vec::new(),
         btc_candles_total: 0,
+        btc_ohlcv_outcome: None,
+        btc_last_candle: None,
     };
 
     // ---- CoinMetrics (always available, no API key needed) ----
@@ -663,6 +750,8 @@ pub async fn run_incremental_sync(
         intermarket_symbols: Vec::new(),
         intermarket_rows: Vec::new(),
         btc_candles_total: 0,
+        btc_ohlcv_outcome: None,
+        btc_last_candle: None,
     };
 
     // CoinMetrics incremental (30 hari)
@@ -704,6 +793,34 @@ pub async fn run_incremental_sync(
                 .push(MetricFetchOutcome::skipped(metric, "fresh (< 1 day)"));
         }
     }
+
+    // ---- BTC OHLCV harian (Binance klines) ----
+    // FIX 2026-12-03: jalur inkremental dulu tidak pernah menarik candle BTC sama
+    // sekali, sehingga `btc_daily_ohlcv` membeku di tanggal bootstrap terakhir
+    // (2026-11-26) dan dashboard menyajikan harga basi TANPA flag stale, karena
+    // `as_of` default = candle terakhir di DB (acuan yang mengacu ke dirinya sendiri).
+    let before = db::candle_bounds(pool).await?;
+    let last_candle = before
+        .last_date
+        .as_deref()
+        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+    let (ohlcv_outcome, after) =
+        refresh_btc_ohlcv(pool, config, http, last_candle, sync_date).await;
+    if ohlcv_outcome.status == FetchStatus::Error || ohlcv_outcome.status == FetchStatus::RateLimited {
+        tracing::error!(
+            "refresh OHLCV BTC GAGAL: {} — dashboard akan menyajikan candle terakhir {}",
+            ohlcv_outcome.message.as_deref().unwrap_or("tanpa pesan"),
+            last_candle.map(|d| d.to_string()).unwrap_or_else(|| "?".into())
+        );
+    } else {
+        tracing::info!(
+            "refresh OHLCV BTC: {} baris, candle terakhir {}",
+            ohlcv_outcome.rows,
+            after.map(|d| d.to_string()).unwrap_or_else(|| "?".into())
+        );
+    }
+    report.btc_ohlcv_outcome = Some(ohlcv_outcome);
+    report.btc_last_candle = after;
 
     // Intermarket incremental (Binance PAXG + FRED SP500 + Yahoo fallback)
     let intermarket = sync_intermarket(pool, http, false).await;

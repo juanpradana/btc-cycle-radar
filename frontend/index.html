@@ -113,6 +113,15 @@
   }
   .btn:hover { background: rgba(59,130,246,0.3); }
   .error { color:#fca5a5; padding:1rem; text-align:center; border-radius:.6rem; background:rgba(239,68,68,.08); border:1px solid rgba(239,68,68,.15); }
+  /* Banner kesegaran data: satu-satunya tempat UI menyatakan bahwa harga yang
+     ditampilkan BUKAN harga hari ini. Tanpa ini dashboard tampak normal meski
+     candle terakhir sudah berhari-hari basi. */
+  .freshness { margin:0 0 1rem; padding:.85rem 1rem; border-radius:.6rem; font-size:.82rem; line-height:1.5; }
+  .freshness.ok { color:#86efac; background:rgba(34,197,94,.07); border:1px solid rgba(34,197,94,.18); }
+  .freshness.warn { color:#fcd34d; background:rgba(250,204,21,.08); border:1px solid rgba(250,204,21,.22); }
+  .freshness.bad { color:#fca5a5; background:rgba(239,68,68,.09); border:1px solid rgba(239,68,68,.22); }
+  .freshness ul { margin:.4rem 0 0; padding-left:1.1rem; }
+  .freshness li { margin:.15rem 0; }
   .loading { text-align:center; color:#a8b3d4; padding:2rem; }
   .hidden { display:none !important; }
   .missing-summary { color:var(--fg-200); font-size:.76rem; margin-bottom:.45rem; }
@@ -205,6 +214,7 @@
   <div id="error" class="error hidden"></div>
 
   <div id="dashboard" class="hidden">
+    <div id="freshnessBanner" class="freshness hidden" role="status" aria-live="polite"></div>
     <div class="card-grid">
       <div class="card">
         <h2>Skor Valuasi</h2>
@@ -436,6 +446,49 @@ function fmtNum(n, dp = 2) {
 function tierClass(t) { return 'tier-' + (t || 'C'); }
 function catClass(c) { return 'cat-' + c; }
 
+// Banner kesegaran data. Aturan warna:
+//   ok   → candle terakhir ≤ 3 hari (toleransi backend FRESHNESS_OHLCV_DAYS)
+//   warn → 4–7 hari, atau ada warning non-OHLCV (mis. delay BGeometrics)
+//   bad  → > 7 hari → harga yang tampil sudah beku, semua indikator harga ikut basi
+// Tidak pernah menampilkan angka palsu: jika ohlcv_staleness_days tidak dikirim
+// backend, banner memakai daftar warnings apa adanya, atau tidak tampil sama sekali.
+function renderFreshness(dq) {
+  const el = document.getElementById('freshnessBanner');
+  const warnings = Array.isArray(dq.warnings) ? dq.warnings.filter(Boolean) : [];
+  const days = Number.isFinite(Number(dq.ohlcv_staleness_days)) ? Number(dq.ohlcv_staleness_days) : null;
+  const lastCandle = dq.last_candle || '—';
+
+  let tone = null;
+  let headline = null;
+
+  if (days !== null && days > 7) {
+    tone = 'bad';
+    headline = `⚠️ Harga BTC TIDAK diperbarui — candle terakhir ${lastCandle} (${days} hari lalu). `
+      + 'Angka pada dashboard ini bukan kondisi hari ini.';
+  } else if (days !== null && days > 3) {
+    tone = 'warn';
+    headline = `Candle terakhir ${lastCandle} (${days} hari lalu). Data harga mendekati batas toleransi.`;
+  } else if (warnings.length) {
+    tone = 'warn';
+    headline = 'Data tersedia, tetapi ada keterbatasan sumber yang perlu diketahui:';
+  } else if (days !== null) {
+    tone = 'ok';
+    headline = `Data harga terkini — candle terakhir ${lastCandle}.`;
+  }
+
+  if (!tone) {
+    el.className = 'freshness hidden';
+    el.innerHTML = '';
+    return;
+  }
+
+  const detail = warnings.length
+    ? `<ul>${warnings.map(w => `<li>${w}</li>`).join('')}</ul>`
+    : '';
+  el.className = `freshness ${tone}`;
+  el.innerHTML = `<strong>${headline}</strong>${detail}`;
+}
+
 function renderValuation(v) {
   // Label manusiawi untuk enum backend (tidak mengubah nilai, hanya tampilan).
   const zoneLabels = {
@@ -461,6 +514,11 @@ function renderValuation(v) {
   document.getElementById('buyCount').textContent = v.triggered_buy_count ?? '—';
   document.getElementById('topCount').textContent = v.triggered_top_count ?? '—';
   document.getElementById('asOf').textContent = v.as_of || '—';
+
+  // Banner kesegaran data — SATU-SATUNYA sinyal bahwa harga bukan harga hari ini.
+  // Sumber angka: data_quality.ohlcv_staleness_days (dihitung backend terhadap
+  // tanggal hari ini, bukan terhadap candle terakhir), plus warnings terstruktur.
+  renderFreshness(v.data_quality || {});
 
   // Turunan riil dari provenance (bukan angka karangan): 200W SMA dan posisi harga relatif.
   const prov = Array.isArray(v.provenance) ? v.provenance : [];

@@ -8,9 +8,9 @@
 use btc_cycle_radar::config::AppConfig;
 use btc_cycle_radar::db;
 use btc_cycle_radar::engine::loader::{
-    aligned_ratio_percentile, apply_staleness, is_fresh, load_market_input, percentile_of_last,
-    price_to_200wma_percentile, rolling_sma, staleness_days, FieldKey, LoaderError,
-    FRESHNESS_ONCHAIN_DAYS,
+    aligned_ratio_percentile, apply_staleness, is_fresh, load_market_input,
+    load_market_input_at, percentile_of_last, price_to_200wma_percentile, rolling_sma,
+    staleness_days, FieldKey, LoaderError, FRESHNESS_ONCHAIN_DAYS,
 };
 use chrono::{Duration, NaiveDate};
 use sqlx::{query, SqlitePool};
@@ -216,8 +216,11 @@ async fn seed_intermarket(
 #[tokio::test]
 async fn test_load_market_input_latest_complete() {
     let (pool, _tmp) = setup_test_db().await;
-    let start = NaiveDate::from_ymd_opt(2020, 1, 1).expect("valid");
+    // Seed BERAKHIR HARI INI, bukan tanggal tetap di masa lalu: semenjak kesegaran
+    // diukur terhadap wall clock, data yang berakhir 2026-11-09 memang basi.
     let total_days = 2500usize;
+    let today = chrono::Utc::now().date_naive();
+    let start = today - Duration::days((total_days - 1) as i64);
 
     seed_candles(&pool, start, total_days, 20_000.0).await;
     seed_onchain(&pool, "nupl", start, total_days, 0.2).await;
@@ -383,8 +386,11 @@ async fn test_apply_staleness_marks_only_dependents() {
     use btc_cycle_radar::engine::{evaluate_all_indicators, IndicatorId};
 
     let (pool, _tmp) = setup_test_db().await;
-    let start = NaiveDate::from_ymd_opt(2020, 1, 1).expect("valid");
+    // Candle BERAKHIR HARI INI agar OHLCV sendiri segar; yang sengaja dibasi-kan
+    // hanya metrik on-chain (10 hari ke belakang).
     let total_days = 2500usize;
+    let today = chrono::Utc::now().date_naive();
+    let start = today - Duration::days((total_days - 1) as i64);
     seed_candles(&pool, start, total_days, 20_000.0).await;
     seed_onchain(&pool, "nupl", start, total_days - 10, 0.2).await;
     seed_intermarket(&pool, "XAU", start, total_days, 1800.0).await;
@@ -424,6 +430,40 @@ async fn test_apply_staleness_marks_only_dependents() {
         .find(|r| r.id == IndicatorId::MA_200W)
         .expect("ma200w");
     assert!(!ma200.is_stale, "MA 200W berasal dari OHLCV segar");
+}
+
+#[tokio::test]
+async fn test_as_of_default_must_not_hide_global_staleness() {
+    // BUG (2026-12-03): ketika `as_of = None`, loader memakai candle terakhir di DB
+    // sebagai acuan. Semua perbandingan `is_fresh(as_of, latest)` lalu membandingkan
+    // data dengan DIRINYA SENDIRI → staleness selalu 0 → `is_stale` MUSTAHIL true.
+    // Efek nyata di produksi: candle BTC berhenti di 2026-11-26 selama 7 hari dan
+    // dashboard tetap menampilkan "data segar" tanpa peringatan apa pun.
+    //
+    // Kontrak yang benar: acuan kesegaran adalah TANGGAL HARI INI (wall clock),
+    // bukan candle terakhir. Loader harus mengekspos `staleness_days` terhadap hari
+    // ini agar UI/API bisa menandai data basi meski tidak ada `as_of` eksplisit.
+    let (pool, _tmp) = setup_test_db().await;
+    let start = NaiveDate::from_ymd_opt(2020, 1, 1).expect("valid");
+    let total_days = 2500usize;
+    seed_candles(&pool, start, total_days, 20_000.0).await;
+
+    let last_candle = start + Duration::days((total_days - 1) as i64);
+    let today = last_candle + Duration::days(7); // data berhenti 7 hari lalu
+
+    let loaded = load_market_input_at(&pool, None, 1000, today)
+        .await
+        .expect("load");
+
+    assert_eq!(loaded.as_of, last_candle, "as_of tetap candle terakhir");
+    assert_eq!(
+        loaded.ohlcv_staleness_days, 7,
+        "kesegaran harus diukur terhadap hari ini ({today}), bukan terhadap candle itu sendiri"
+    );
+    assert!(
+        loaded.is_stale,
+        "data OHLCV 7 hari basi harus menandai keseluruhan input sebagai stale"
+    );
 }
 
 #[tokio::test]

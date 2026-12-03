@@ -41,9 +41,12 @@ async fn setup_test(min_candles: i64) -> (axum::Router, tempfile::TempDir) {
 }
 
 async fn seed_full_dataset(pool: &SqlitePool) {
-    // 2500 candle daily (2020-01-01 s.d. ~2026-10-20) — cukup untuk SMA 350W (2450)
-    let start = NaiveDate::from_ymd_opt(2020, 1, 1).expect("valid");
+    // 2500 candle daily BERAKHIR HARI INI — cukup untuk SMA 350W (2450).
+    // Sejak kesegaran diukur terhadap wall clock, tanggal tetap di masa lalu
+    // membuat dataset "segar" palsu: data 2026-10-20 memang basi hari ini.
     let total_days = 2500usize;
+    let today = chrono::Utc::now().date_naive();
+    let start = today - Duration::days((total_days - 1) as i64);
     let mut price = 20_000.0;
     for i in 0..total_days {
         let d = start + Duration::days(i as i64);
@@ -131,7 +134,7 @@ async fn get_json(
 }
 
 fn last_seeded_date() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2020, 1, 1).expect("valid") + Duration::days(2499)
+    chrono::Utc::now().date_naive()
 }
 
 // ============================================================
@@ -265,8 +268,9 @@ async fn test_valuation_endpoint_marks_stale_onchain() {
     let url = format!("sqlite://{}", db_path.display().to_string().replace('\\', "/"));
     let pool = db::connect(&url).await.expect("connect");
 
-    let start = NaiveDate::from_ymd_opt(2020, 1, 1).expect("valid");
     let total_days = 2500usize;
+    let today = chrono::Utc::now().date_naive();
+    let start = today - Duration::days((total_days - 1) as i64);
     let onchain_days = total_days - 10;
 
     for i in 0..total_days {

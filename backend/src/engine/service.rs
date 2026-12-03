@@ -26,6 +26,9 @@ pub struct DataQuality {
     pub candles_used: usize,
     pub first_candle: NaiveDate,
     pub last_candle: NaiveDate,
+    /// Umur candle terakhir diukur terhadap HARI INI (bukan terhadap dirinya sendiri).
+    /// > `FRESHNESS_OHLCV_DAYS` berarti harga yang ditampilkan sudah beku.
+    pub ohlcv_staleness_days: i64,
     pub stale_fields: Vec<&'static str>,
     pub missing_fields: Vec<&'static str>,
     pub warnings: Vec<String>,
@@ -112,6 +115,7 @@ pub async fn compute_valuation(
             candles_used: loaded.candles_used,
             first_candle: loaded.first_candle,
             last_candle: loaded.last_candle,
+            ohlcv_staleness_days: loaded.ohlcv_staleness_days,
             stale_fields: loaded.stale_fields.clone(),
             missing_fields: loaded.missing_fields.clone(),
             warnings: loaded.warnings.clone(),

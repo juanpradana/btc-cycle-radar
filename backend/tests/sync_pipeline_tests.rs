@@ -4,8 +4,9 @@
 use btc_cycle_radar::config::AppConfig;
 use btc_cycle_radar::onchain::MetricFetchOutcome;
 use btc_cycle_radar::sync::{
-    bgeometrics_endpoints, build_sync_plan, primary_intermarket_symbols,
-    summarize_metric_outcomes, yahoo_standard_symbols, StalenessReport, SyncReport,
+    bgeometrics_endpoints, build_sync_plan, ohlcv_refresh_lookback_days,
+    primary_intermarket_symbols, summarize_metric_outcomes, yahoo_standard_symbols,
+    StalenessReport, SyncReport,
 };
 use chrono::{NaiveDate, Utc};
 use std::collections::HashMap;
@@ -104,6 +105,8 @@ fn test_sync_report_aggregation() {
         intermarket_symbols: vec!["XAU".into(), "GSPC".into(), "DXY".into()],
         intermarket_rows: vec![("XAU".into(), 1260), ("GSPC".into(), 1260), ("DXY".into(), 1260)],
         btc_candles_total: 5975,
+        btc_ohlcv_outcome: None,
+        btc_last_candle: None,
     };
 
     let summary = report.summary();
@@ -114,6 +117,98 @@ fn test_sync_report_aggregation() {
     assert_eq!(summary.intermarket_total_rows, 3780);
     assert_eq!(summary.btc_candles_total, 5975);
     assert!(!summary.has_critical_errors);
+}
+
+#[test]
+fn test_ohlcv_refresh_lookback_covers_gap() {
+    let today = NaiveDate::from_ymd_opt(2026, 12, 3).expect("valid date");
+
+    // Data terakhir kemarin → jendela minimum 5 hari (default update_recent).
+    let yesterday = NaiveDate::from_ymd_opt(2026, 12, 2).expect("valid");
+    assert_eq!(ohlcv_refresh_lookback_days(Some(yesterday), today), 5);
+
+    // Cron mati 7 hari (kasus nyata: candle terakhir 2026-11-26, hari ini 2026-12-03).
+    // Lookback HARUS menutup gap 7 hari + margin 2 → 9, bukan 5.
+    let stale = NaiveDate::from_ymd_opt(2026, 11, 26).expect("valid");
+    assert_eq!(ohlcv_refresh_lookback_days(Some(stale), today), 9);
+
+    // Hari yang sama → tetap minimum 5 (candle hari berjalan masih parsial).
+    assert_eq!(ohlcv_refresh_lookback_days(Some(today), today), 5);
+
+    // DB kosong → minimum 5 (bootstrap penuh ditangani jalur bootstrap).
+    assert_eq!(ohlcv_refresh_lookback_days(None, today), 5);
+
+    // Gap ekstrem di-cap agar tidak menarik ribuan hari secara tak sengaja.
+    let ancient = NaiveDate::from_ymd_opt(2020, 1, 1).expect("valid");
+    assert_eq!(ohlcv_refresh_lookback_days(Some(ancient), today), 365);
+
+    // Tanggal "future" (clock skew) tidak boleh menghasilkan lookback negatif.
+    let future = NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid");
+    assert_eq!(ohlcv_refresh_lookback_days(Some(future), today), 5);
+}
+
+#[test]
+fn test_sync_report_marks_btc_ohlcv_failure_as_critical() {
+    // BTC OHLCV adalah input utama seluruh indikator harga. Kegagalan refresh-nya
+    // WAJIB kritis — sebelumnya kegagalan ini tidak terlihat sama sekali karena
+    // jalur inkremental tidak pernah memanggil update_recent.
+    let today = Utc::now().date_naive();
+    let report = SyncReport {
+        sync_date: today,
+        coinmetrics_outcomes: vec![MetricFetchOutcome::ok("mvrv_cm", 29)],
+        bgeometrics_outcomes: vec![MetricFetchOutcome::ok("nupl", 1)],
+        intermarket_symbols: vec!["XAU".into()],
+        intermarket_rows: vec![("XAU".into(), 1000)],
+        btc_candles_total: 5976,
+        btc_ohlcv_outcome: Some(MetricFetchOutcome::failed(
+            "BTCUSDT klines",
+            Some(451),
+            "Binance klines HTTP error",
+        )),
+        btc_last_candle: Some(NaiveDate::from_ymd_opt(2026, 11, 26).expect("valid")),
+    };
+
+    let summary = report.summary();
+    assert!(summary.has_critical_errors, "kegagalan OHLCV harus kritis");
+    assert!(summary.btc_ohlcv_failed);
+    assert_eq!(summary.btc_last_candle, Some(NaiveDate::from_ymd_opt(2026, 11, 26).expect("valid")));
+}
+
+#[test]
+fn test_sync_report_ohlcv_success_is_not_critical() {
+    let today = Utc::now().date_naive();
+    let report = SyncReport {
+        sync_date: today,
+        coinmetrics_outcomes: vec![MetricFetchOutcome::ok("mvrv_cm", 29)],
+        bgeometrics_outcomes: vec![MetricFetchOutcome::ok("nupl", 1)],
+        intermarket_symbols: vec!["XAU".into()],
+        intermarket_rows: vec![("XAU".into(), 1000)],
+        btc_candles_total: 5976,
+        btc_ohlcv_outcome: Some(MetricFetchOutcome::ok("BTCUSDT klines", 5)),
+        btc_last_candle: Some(today),
+    };
+
+    let summary = report.summary();
+    assert!(!summary.has_critical_errors);
+    assert!(!summary.btc_ohlcv_failed);
+    assert_eq!(summary.btc_ohlcv_rows, 5);
+}
+
+#[test]
+fn test_sync_report_without_ohlcv_outcome_is_not_critical() {
+    // Jalur full sync lama tidak mengisi field ini; jangan sampai berubah kritis.
+    let today = Utc::now().date_naive();
+    let report = SyncReport {
+        sync_date: today,
+        coinmetrics_outcomes: vec![],
+        bgeometrics_outcomes: vec![],
+        intermarket_symbols: vec![],
+        intermarket_rows: vec![],
+        btc_candles_total: 5976,
+        btc_ohlcv_outcome: None,
+        btc_last_candle: None,
+    };
+    assert!(!report.summary().has_critical_errors);
 }
 
 #[test]

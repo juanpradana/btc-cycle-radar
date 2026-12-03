@@ -295,6 +295,9 @@ pub struct LoadedMarketInput {
     pub stale_fields: Vec<&'static str>,
     pub missing_fields: Vec<&'static str>,
     pub warnings: Vec<String>,
+    /// Umur candle terakhir diukur terhadap HARI INI (bukan terhadap candle itu sendiri).
+    /// 0 = candle terakhir adalah hari ini. Dipakai UI untuk menandai data beku.
+    pub ohlcv_staleness_days: i64,
 }
 
 impl LoadedMarketInput {
@@ -421,6 +424,24 @@ pub async fn load_market_input(
     as_of: Option<NaiveDate>,
     min_required_candles: i64,
 ) -> Result<LoadedMarketInput, LoaderError> {
+    let today = chrono::Utc::now().date_naive();
+    load_market_input_at(pool, as_of, min_required_candles, today).await
+}
+
+/// Sama seperti `load_market_input`, tetapi "hari ini" dapat diinjeksi.
+///
+/// Kenapa perlu: `as_of = None` memakai candle terakhir sebagai titik evaluasi,
+/// sehingga perbandingan kesegaran `is_fresh(as_of, latest)` menjadi sirkular —
+/// data dibandingkan dengan dirinya sendiri dan `is_stale` mustahil bernilai true.
+/// Kesegaran harus diukur terhadap **hari ini** (wall clock), bukan terhadap candle
+/// terakhir; tanpa itu dashboard dapat menyajikan harga 7 hari basi tanpa peringatan.
+/// Parameter `today` eksplisit supaya perilaku ini dapat diuji deterministik.
+pub async fn load_market_input_at(
+    pool: &SqlitePool,
+    as_of: Option<NaiveDate>,
+    min_required_candles: i64,
+    today: NaiveDate,
+) -> Result<LoadedMarketInput, LoaderError> {
     // 1) Ambil bound & total keseluruhan DB (satu query).
     let overall = sqlx::query(
         "SELECT MIN(date) AS first_date, MAX(date) AS last_date, COUNT(*) AS cnt FROM btc_daily_ohlcv",
@@ -483,6 +504,15 @@ pub async fn load_market_input(
         Some(d) => d,
     };
 
+    // Kesegaran OHLCV diukur terhadap HARI INI (wall clock), bukan terhadap
+    // `as_of_date`. Ketika `as_of = None`, `as_of_date` == candle terakhir,
+    // sehingga membandingkan keduanya selalu menghasilkan 0 hari dan `is_stale`
+    // mustahil bernilai true — dashboard bisa menyajikan harga berhari-hari basi
+    // seolah segar. Evaluasi historis (`as_of = Some(d)`) tetap memakai `d` karena
+    // di sana pertanyaannya memang "apakah data segar PADA tanggal itu".
+    let freshness_anchor = as_of.unwrap_or(today);
+    let ohlcv_staleness_days = staleness_days(freshness_anchor, Some(db_last)).unwrap_or(0);
+
     let spot = candles
         .last()
         .map(|(_, c)| *c)
@@ -506,11 +536,13 @@ pub async fn load_market_input(
     // --- 1. MA teknikal (derivasi lokal dari OHLCV) ---
     let push_ohlcv_field =
         |fields: &mut Vec<FieldProvenance>, key: FieldKey, value: Option<f64>| {
-            let fresh = is_fresh(as_of_date, Some(last_candle), FRESHNESS_OHLCV_DAYS);
+            // Dibandingkan dengan `freshness_anchor` (hari ini bila as_of tak diminta),
+            // bukan dengan candle terakhir itu sendiri.
+            let fresh = is_fresh(freshness_anchor, Some(last_candle), FRESHNESS_OHLCV_DAYS);
             fields.push(FieldProvenance {
                 field: key.as_str(),
                 latest_date: Some(last_candle.format("%Y-%m-%d").to_string()),
-                staleness_days: staleness_days(as_of_date, Some(last_candle)),
+                staleness_days: staleness_days(freshness_anchor, Some(last_candle)),
                 tolerance_days: FRESHNESS_OHLCV_DAYS,
                 // Field tidak tersedia (riwayat kurang) bukan "stale", tetapi
                 // dilaporkan dengan nilai None.
@@ -712,6 +744,15 @@ pub async fn load_market_input(
         ));
     }
 
+    // Peringatan eksplisit bila candle BTC sendiri beku (bukan sekadar metrik
+    // on-chain yang memang delay). Ini yang membuat "data tidak pernah update"
+    // terlihat di UI alih-alih tampil sebagai nilai segar.
+    if ohlcv_staleness_days > FRESHNESS_OHLCV_DAYS {
+        warnings.push(format!(
+            "Harga BTC tidak diperbarui: candle terakhir {db_last} ({ohlcv_staleness_days} hari lalu, toleransi {FRESHNESS_OHLCV_DAYS} hari). Seluruh indikator harga memakai candle basi."
+        ));
+    }
+
     Ok(LoadedMarketInput {
         input,
         as_of: as_of_date,
@@ -724,5 +765,6 @@ pub async fn load_market_input(
         missing_fields,
         fields,
         warnings,
+        ohlcv_staleness_days,
     })
 }

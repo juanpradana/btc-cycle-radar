@@ -446,10 +446,10 @@ function fmtNum(n, dp = 2) {
 function tierClass(t) { return 'tier-' + (t || 'C'); }
 function catClass(c) { return 'cat-' + c; }
 
-// Banner kesegaran data. Aturan warna:
-//   ok   → candle terakhir ≤ 3 hari (toleransi backend FRESHNESS_OHLCV_DAYS)
-//   warn → 4–7 hari, atau ada warning non-OHLCV (mis. delay BGeometrics)
-//   bad  → > 7 hari → harga yang tampil sudah beku, semua indikator harga ikut basi
+// Banner kesegaran data. Ambang mengikuti backend (FRESHNESS_OHLCV_DAYS = 3):
+//   ok   → umur candle ≤ 3 hari → data harga terkini
+//   warn → 4–7 hari → sudah MELEWATI toleransi, tapi belum parah
+//   bad  → > 7 hari → harga beku, seluruh indikator harga memakai candle basi
 // Tidak pernah menampilkan angka palsu: jika ohlcv_staleness_days tidak dikirim
 // backend, banner memakai daftar warnings apa adanya, atau tidak tampil sama sekali.
 function renderFreshness(dq) {
@@ -467,10 +467,11 @@ function renderFreshness(dq) {
       + 'Angka pada dashboard ini bukan kondisi hari ini.';
   } else if (days !== null && days > 3) {
     tone = 'warn';
-    headline = `Candle terakhir ${lastCandle} (${days} hari lalu). Data harga mendekati batas toleransi.`;
+    headline = `⚠️ Candle terakhir ${lastCandle} — ${days} hari lalu, melewati toleransi 3 hari. `
+      + 'Perbarui data agar valuasi mencerminkan harga terkini.';
   } else if (warnings.length) {
     tone = 'warn';
-    headline = 'Data tersedia, tetapi ada keterbatasan sumber yang perlu diketahui:';
+    headline = 'Data harga terkini, tetapi ada keterbatasan sumber yang perlu diketahui:';
   } else if (days !== null) {
     tone = 'ok';
     headline = `Data harga terkini — candle terakhir ${lastCandle}.`;

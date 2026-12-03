@@ -522,11 +522,15 @@ function renderValuation(v) {
 
   document.getElementById('scoreVal').textContent = fmtNum(v.valuation_score, 2);
   document.getElementById('badgeScore').textContent = 'Skor ' + fmtNum(v.valuation_score, 1);
-  // Harga awal dari payload valuasi (candle close). Polling /api/v1/spot akan
-  // segera menimpanya dengan ticker realtime bila tersedia.
-  document.getElementById('spotVal').textContent = '$' + fmtNum(v.spot_price, 2);
-  currentSpotPrice = Number.isFinite(Number(v.spot_price)) && Number(v.spot_price) > 0
-    ? Number(v.spot_price) : null;
+  // Harga awal dari payload valuasi (candle close). Polling /api/v1/spot segera
+  // menimpanya dengan ticker realtime. JANGAN menimpa harga live yang sudah ada:
+  // refresh valuasi tiap 5 menit tidak boleh membuat harga sempat "melompat" ke
+  // candle close lalu kembali lagi 15 detik kemudian.
+  if (currentSpotPrice === null) {
+    document.getElementById('spotVal').textContent = '$' + fmtNum(v.spot_price, 2);
+    currentSpotPrice = Number.isFinite(Number(v.spot_price)) && Number(v.spot_price) > 0
+      ? Number(v.spot_price) : null;
+  }
   document.getElementById('regimeVal').textContent = prettyRegime;
   document.getElementById('zoneVal').textContent = prettyZone;
   document.getElementById('buyCount').textContent = v.triggered_buy_count ?? '—';

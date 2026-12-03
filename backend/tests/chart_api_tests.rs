@@ -34,11 +34,7 @@ async fn setup_chart_test(total_candles: usize, min_candles: i64) -> (axum::Rout
     let pool = db::connect(&url).await.expect("connect db");
     seed_chart_dataset(&pool, total_candles).await;
     let cfg = test_config(min_candles);
-    let state = Arc::new(AppState {
-        pool,
-        cfg,
-        http: reqwest::Client::new(),
-    });
+    let state = Arc::new(AppState::new(pool, cfg, reqwest::Client::new()));
     (router(state), tmp)
 }
 
@@ -214,11 +210,7 @@ async fn test_score_history_prefers_materialized_table() {
     }
 
     let cfg = test_config(30);
-    let state = Arc::new(AppState {
-        pool,
-        cfg,
-        http: reqwest::Client::new(),
-    });
+    let state = Arc::new(AppState::new(pool, cfg, reqwest::Client::new()));
     let app = router(state);
 
     let (status, val) = get_json(&app, "/api/v1/chart/score-history?method=auto&limit=50&step_days=30").await;

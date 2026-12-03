@@ -29,7 +29,13 @@ x-app-environment: &app-environment
   FRED_API_KEY: ${FRED_API_KEY:-}
   RUST_LOG: ${RUST_LOG:-btc_cycle_radar=info,sqlx=warn,axum=info,tower_http=info}
   TZ: ${TZ:-UTC}
-  SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-86400}
+  # --- Penjadwalan per-lane (lihat src/schedule.rs) ---
+  SYNC_FAST_INTERVAL_SECONDS: ${SYNC_FAST_INTERVAL_SECONDS:-300}
+  # JANGAN < 3600: kuota BGeometrics 10 req/jam, satu putaran = 8 endpoint.
+  SYNC_ONCHAIN_INTERVAL_SECONDS: ${SYNC_ONCHAIN_INTERVAL_SECONDS:-3600}
+  SYNC_COINMETRICS_INTERVAL_SECONDS: ${SYNC_COINMETRICS_INTERVAL_SECONDS:-21600}
+  SYNC_TICK_SECONDS: ${SYNC_TICK_SECONDS:-60}
+  SPOT_CACHE_TTL_SECONDS: ${SPOT_CACHE_TTL_SECONDS:-10}
 
 x-app-volumes: &app-volumes
   - btc-data:/app/data
@@ -90,12 +96,12 @@ services:
     command:
       - |
         set -u
-        interval="$${SYNC_INTERVAL_SECONDS:-86400}"
+        tick="$${SYNC_TICK_SECONDS:-60}"
         while true; do
-          echo "[sync] $$(date -u +%Y-%m-%dT%H:%M:%SZ) mulai sinkronisasi inkremental"
-          /usr/local/bin/btc-cycle-radar sync --incremental \
-            || echo "[sync] gagal — endpoint akan menyajikan data tersimpan dengan is_stale=true, dicoba lagi pada jadwal berikutnya"
-          sleep "$$interval"
+          echo "[sync] $$(date -u +%Y-%m-%dT%H:%M:%SZ) memeriksa lane yang jatuh tempo"
+          /usr/local/bin/btc-cycle-radar sync --due \
+            || echo "[sync] ada lane gagal — endpoint akan menyajikan data tersimpan dengan is_stale=true"
+          sleep "$$tick"
         done
     healthcheck:
       disable: true

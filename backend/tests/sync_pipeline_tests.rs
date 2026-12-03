@@ -212,6 +212,29 @@ fn test_sync_report_without_ohlcv_outcome_is_not_critical() {
 }
 
 #[test]
+fn test_spot_cache_ttl_defaults_and_overrides() {
+    // Default 10 detik: cukup "realtime" untuk UI tanpa membanjiri Binance.
+    let cfg = AppConfig::from_source(|_| None).expect("config");
+    assert_eq!(cfg.spot_cache_ttl_seconds, 10);
+
+    // Bisa dioverride lewat env untuk tuning tanpa rebuild.
+    let cfg = AppConfig::from_source(|k| match k {
+        "SPOT_CACHE_TTL_SECONDS" => Some("30".to_string()),
+        _ => None,
+    })
+    .expect("config");
+    assert_eq!(cfg.spot_cache_ttl_seconds, 30);
+
+    // Nilai ngawur tidak boleh membuat harga beku: fallback ke default.
+    let cfg = AppConfig::from_source(|k| match k {
+        "SPOT_CACHE_TTL_SECONDS" => Some("abc".to_string()),
+        _ => None,
+    })
+    .expect("config");
+    assert_eq!(cfg.spot_cache_ttl_seconds, 10);
+}
+
+#[test]
 fn test_sync_plan_includes_bgeometrics_without_api_key() {
     // BGeometrics tier gratis TIDAK butuh API key — sync harus tetap jalan.
     let cfg = AppConfig::from_source(|_| None).expect("config");

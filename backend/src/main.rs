@@ -22,18 +22,17 @@ async fn main() -> anyhow::Result<()> {
                 run_update_cli(days).await
             }
             "sync" => {
-                let incremental = args
-                    .get(2)
-                    .map(|s| s == "--incremental" || s == "--inc")
-                    .unwrap_or(false);
-                run_sync_cli(incremental).await
+                let mode = args.get(2).map(|s| s.as_str()).unwrap_or("");
+                let incremental = mode == "--incremental" || mode == "--inc";
+                let due_only = mode == "--due";
+                run_sync_cli(incremental, due_only).await
             }
             "migrate" => {
                 run_migrate_cli().await
             }
             _ => {
                 eprintln!(
-                    "Usage: {} [bootstrap [--force|--verify] | update [days] | sync [--incremental] | migrate]",
+                    "Usage: {} [bootstrap [--force|--verify] | update [days] | sync [--incremental|--due] | migrate]",
                     args[0]
                 );
                 std::process::exit(1);
@@ -62,7 +61,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    let state = Arc::new(btc_cycle_radar::api::AppState { pool, cfg: cfg.clone(), http });
+    let state = Arc::new(btc_cycle_radar::api::AppState::new(pool, cfg.clone(), http));
 
     let mut app = api::router(state.clone());
 
@@ -148,12 +147,16 @@ async fn run_migrate_cli() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run_sync_cli(incremental: bool) -> anyhow::Result<()> {
+async fn run_sync_cli(incremental: bool, due_only: bool) -> anyhow::Result<()> {
     let cfg = AppConfig::from_env()?;
     let pool = db::connect(&cfg.database_url).await?;
     let http = reqwest::Client::new();
 
-    let report = if incremental {
+    let report = if due_only {
+        // Mode container: jalankan hanya lane yang sudah jatuh tempo, sesuai
+        // batas kuota masing-masing sumber (lihat src/schedule.rs).
+        btc_cycle_radar::sync::run_due_lanes(&pool, &cfg, &http).await?
+    } else if incremental {
         btc_cycle_radar::sync::run_incremental_sync(&pool, &cfg, &http).await?
     } else {
         btc_cycle_radar::sync::run_full_sync(&pool, &cfg, &http).await?

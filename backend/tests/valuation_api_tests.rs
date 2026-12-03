@@ -32,11 +32,7 @@ async fn setup_test(min_candles: i64) -> (axum::Router, tempfile::TempDir) {
     let pool = db::connect(&url).await.expect("connect db");
     seed_full_dataset(&pool).await;
     let cfg = test_config(min_candles);
-    let state = Arc::new(AppState {
-        pool,
-        cfg,
-        http: reqwest::Client::new(),
-    });
+    let state = Arc::new(AppState::new(pool, cfg, reqwest::Client::new()));
     (router(state), tmp)
 }
 
@@ -239,7 +235,7 @@ async fn test_valuation_endpoint_no_candles_returns_503() {
     let url = format!("sqlite://{}", db_path.display().to_string().replace('\\', "/"));
     let pool = db::connect(&url).await.expect("connect");
     let cfg = test_config(100);
-    let state = Arc::new(AppState { pool, cfg, http: reqwest::Client::new() });
+    let state = Arc::new(AppState::new(pool, cfg, reqwest::Client::new()));
     let app = router(state);
 
     let (status, json) = get_json(&app, "/api/v1/valuation").await;
@@ -288,7 +284,7 @@ async fn test_valuation_endpoint_marks_stale_onchain() {
     seed_intermarket(&pool, "GSPC", start, total_days, 3500.0).await;
 
     let cfg = test_config(100);
-    let state = Arc::new(AppState { pool, cfg, http: reqwest::Client::new() });
+    let state = Arc::new(AppState::new(pool, cfg, reqwest::Client::new()));
     let app = router(state);
 
     let (status, json) = get_json(&app, "/api/v1/valuation").await;
@@ -348,7 +344,7 @@ async fn test_valuation_endpoint_warns_bgeometrics_free_tier_delay() {
     seed_intermarket(&pool, "GSPC", start, total_days, 3500.0).await;
 
     let cfg = test_config(100);
-    let state = Arc::new(AppState { pool, cfg, http: reqwest::Client::new() });
+    let state = Arc::new(AppState::new(pool, cfg, reqwest::Client::new()));
     let app = router(state);
 
     let (status, json) = get_json(&app, "/api/v1/valuation").await;

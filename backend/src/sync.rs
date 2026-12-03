@@ -737,6 +737,216 @@ pub async fn sync_intermarket(
 /// - CoinMetrics: 30 hari terakhir.
 /// - BGeometrics: endpoint yang belum fresh (cek staleness > 1 hari).
 /// - Yahoo: 30 hari terakhir.
+/// Kunci `app_meta` untuk waktu eksekusi terakhir tiap lane (epoch detik).
+fn lane_meta_key(lane: crate::schedule::SyncLane) -> String {
+    format!("last_sync_{}", lane.as_str())
+}
+
+/// Usia terakhir eksekusi lane dalam detik (None = belum pernah).
+async fn lane_elapsed_seconds(
+    pool: &SqlitePool,
+    lane: crate::schedule::SyncLane,
+) -> Option<i64> {
+    let key = lane_meta_key(lane);
+    let raw = db::get_meta(pool, &key).await.ok().flatten()?;
+    let last: i64 = raw.parse().ok()?;
+    Some(Utc::now().timestamp() - last)
+}
+
+/// Tandai lane selesai dijalankan (epoch detik) agar penjadwalan berikutnya akurat.
+async fn mark_lane_ran(pool: &SqlitePool, lane: crate::schedule::SyncLane) {
+    if let Err(e) = db::set_meta(
+        pool,
+        &lane_meta_key(lane),
+        &Utc::now().timestamp().to_string(),
+    )
+    .await
+    {
+        tracing::warn!("gagal menyimpan penanda lane {}: {e}", lane.as_str());
+    }
+}
+
+/// Jalankan **hanya lane yang sudah waktunya**, lalu kembalikan laporan gabungan.
+///
+/// Kenapa bukan satu interval global: tiap sumber punya kecepatan dan batas kuota
+/// berbeda. Lane cepat (Binance) boleh tiap beberapa menit; lane on-chain
+/// BGeometrics dibatasi keras 10 request/jam sehingga tidak boleh lebih sering
+/// dari 1 jam; CoinMetrics publik delay ~1 hari sehingga 6 jam sudah berlebih.
+///
+/// Waktu eksekusi terakhir disimpan di `app_meta`, jadi jadwal tetap benar meski
+/// container restart — bukan bergantung pada memori proses.
+pub async fn run_due_lanes(
+    pool: &SqlitePool,
+    config: &AppConfig,
+    http: &Client,
+) -> Result<SyncReport> {
+    use crate::schedule::{lanes_due, LaneIntervals, SyncLane};
+
+    let intervals = LaneIntervals::from_config(config);
+    let mut ages_vec: Vec<(SyncLane, Option<i64>)> = Vec::with_capacity(3);
+    for lane in SyncLane::all() {
+        ages_vec.push((lane, lane_elapsed_seconds(pool, lane).await));
+    }
+
+    let due = match <[(SyncLane, Option<i64>); 3]>::try_from(ages_vec) {
+        Ok(arr) => lanes_due(arr, &intervals),
+        Err(_) => SyncLane::all().to_vec(),
+    };
+
+    let sync_date = Utc::now().date_naive();
+    let mut report = SyncReport {
+        sync_date,
+        coinmetrics_outcomes: Vec::new(),
+        bgeometrics_outcomes: Vec::new(),
+        intermarket_symbols: Vec::new(),
+        intermarket_rows: Vec::new(),
+        btc_candles_total: 0,
+        btc_ohlcv_outcome: None,
+        btc_last_candle: None,
+    };
+
+    if due.is_empty() {
+        tracing::info!("tidak ada lane yang jatuh tempo pada tick ini");
+        let bounds = db::candle_bounds(pool).await?;
+        report.btc_candles_total = bounds.count;
+        return Ok(report);
+    }
+
+    for lane in &due {
+        match lane {
+            SyncLane::Fast => {
+                if let Err(e) = run_fast_lane(pool, config, http, &mut report, sync_date).await {
+                    tracing::error!("lane fast gagal: {e}");
+                }
+                mark_lane_ran(pool, SyncLane::Fast).await;
+            }
+            SyncLane::Onchain => {
+                if let Err(e) = run_onchain_lane(pool, config, http, &mut report, sync_date).await {
+                    tracing::error!("lane onchain gagal: {e}");
+                }
+                mark_lane_ran(pool, SyncLane::Onchain).await;
+            }
+            SyncLane::CoinMetrics => {
+                if let Err(e) = run_coinmetrics_lane(pool, config, http, &mut report).await {
+                    tracing::error!("lane coinmetrics gagal: {e}");
+                }
+                mark_lane_ran(pool, SyncLane::CoinMetrics).await;
+            }
+        }
+    }
+
+    let bounds = db::candle_bounds(pool).await?;
+    report.btc_candles_total = bounds.count;
+    Ok(report)
+}
+
+/// Lane cepat: OHLCV BTC (Binance klines) + intermarket (PAXG, FRED, Yahoo).
+async fn run_fast_lane(
+    pool: &SqlitePool,
+    config: &AppConfig,
+    http: &Client,
+    report: &mut SyncReport,
+    sync_date: NaiveDate,
+) -> Result<()> {
+    let before = db::candle_bounds(pool).await?;
+    let last_candle = before
+        .last_date
+        .as_deref()
+        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+    let (ohlcv_outcome, after) =
+        refresh_btc_ohlcv(pool, config, http, last_candle, sync_date).await;
+    if ohlcv_outcome.status == FetchStatus::Error || ohlcv_outcome.status == FetchStatus::RateLimited {
+        tracing::error!(
+            "refresh OHLCV BTC GAGAL: {} — dashboard menyajikan candle terakhir {}",
+            ohlcv_outcome.message.as_deref().unwrap_or("tanpa pesan"),
+            last_candle.map(|d| d.to_string()).unwrap_or_else(|| "?".into())
+        );
+    }
+    report.btc_ohlcv_outcome = Some(ohlcv_outcome);
+    report.btc_last_candle = after;
+
+    let intermarket = sync_intermarket(pool, http, false).await;
+    for (symbol, rows, err) in &intermarket {
+        report.intermarket_symbols.push(symbol.clone());
+        report.intermarket_rows.push((symbol.clone(), *rows));
+        if let Some(e) = err {
+            tracing::warn!("intermarket {symbol} gagal: {e}");
+        }
+    }
+    db::set_meta(
+        pool,
+        "last_intermarket_sync",
+        &Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Lane on-chain BGeometrics. Dibatasi kuota keras 10 req/jam (8 endpoint/putaran).
+async fn run_onchain_lane(
+    pool: &SqlitePool,
+    config: &AppConfig,
+    http: &Client,
+    report: &mut SyncReport,
+    sync_date: NaiveDate,
+) -> Result<()> {
+    let bg_client = BGeometricsClient::new(
+        http.clone(),
+        DEFAULT_BGEOMETRICS_BASE.to_string(),
+        config.bgeometrics_api_key.clone(),
+    )
+    .with_safe_hourly_cap(config.bgeometrics_max_endpoints_per_day);
+
+    let latest = db::latest_onchain_by_source(pool, "bgeometrics").await?;
+    for (slug, metric) in bgeometrics_endpoints() {
+        let stale = latest
+            .get(metric)
+            .map(|d| (sync_date - *d).num_days() > 1)
+            .unwrap_or(true);
+
+        if stale {
+            match bg_client.fetch_metric_last(pool, slug, metric).await {
+                Ok(out) => {
+                    let stop =
+                        out.status == FetchStatus::RateLimited || out.status == FetchStatus::Skipped;
+                    report.bgeometrics_outcomes.push(out);
+                    if stop {
+                        break;
+                    }
+                }
+                Err(e) => report
+                    .bgeometrics_outcomes
+                    .push(MetricFetchOutcome::failed(metric, None, e.to_string())),
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        } else {
+            report
+                .bgeometrics_outcomes
+                .push(MetricFetchOutcome::skipped(metric, "fresh (< 1 day)"));
+        }
+    }
+    Ok(())
+}
+
+/// Lane CoinMetrics: riwayat panjang, delay publik ~1 hari.
+async fn run_coinmetrics_lane(
+    pool: &SqlitePool,
+    config: &AppConfig,
+    http: &Client,
+    report: &mut SyncReport,
+) -> Result<()> {
+    let cm_client = build_cm_client(config, http.clone());
+    let start = Utc::now().date_naive() - chrono::Duration::days(30);
+    match cm_client.fetch_full_history(pool, start).await {
+        Ok(outcomes) => report.coinmetrics_outcomes = outcomes,
+        Err(e) => report
+            .coinmetrics_outcomes
+            .push(MetricFetchOutcome::failed("coinmetrics_inc", None, &e.to_string())),
+    }
+    Ok(())
+}
+
+/// Jalankan **semua** lane tanpa memedulikan jadwal (dipakai `sync --incremental`).
 pub async fn run_incremental_sync(
     pool: &SqlitePool,
     config: &AppConfig,
@@ -754,95 +964,21 @@ pub async fn run_incremental_sync(
         btc_last_candle: None,
     };
 
-    // CoinMetrics incremental (30 hari)
-    let cm_client = build_cm_client(config, http.clone());
-    let start = sync_date - chrono::Duration::days(30);
-    match cm_client.fetch_full_history(pool, start).await {
-        Ok(outcomes) => report.coinmetrics_outcomes = outcomes,
-        Err(e) => report
-            .coinmetrics_outcomes
-            .push(MetricFetchOutcome::failed("coinmetrics_inc", None, &e.to_string())),
+    if let Err(e) = run_coinmetrics_lane(pool, config, http, &mut report).await {
+        tracing::error!("lane coinmetrics gagal: {e}");
     }
-
-    // BGeometrics incremental (cek staleness > 1 hari)
-    let bg_client = BGeometricsClient::new(
-        http.clone(),
-        DEFAULT_BGEOMETRICS_BASE.to_string(),
-        config.bgeometrics_api_key.clone(),
-    )
-    .with_safe_hourly_cap(config.bgeometrics_max_endpoints_per_day);
-
-    // Cek staleness per metric on-chain dari BGeometrics
-    let latest = db::latest_onchain_by_source(pool, "bgeometrics").await?;
-    for (slug, metric) in bgeometrics_endpoints() {
-        let stale = latest
-            .get(metric)
-            .map(|d| (sync_date - *d).num_days() > 1)
-            .unwrap_or(true); // jika tidak ada data sama sekali, fetch
-
-        if stale {
-            let out = bg_client.fetch_metric_last(pool, slug, metric).await?;
-            let stop = out.status == FetchStatus::RateLimited || out.status == FetchStatus::Skipped;
-            report.bgeometrics_outcomes.push(out);
-            if stop {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        } else {
-            report.bgeometrics_outcomes
-                .push(MetricFetchOutcome::skipped(metric, "fresh (< 1 day)"));
-        }
+    if let Err(e) = run_onchain_lane(pool, config, http, &mut report, sync_date).await {
+        tracing::error!("lane onchain gagal: {e}");
     }
-
-    // ---- BTC OHLCV harian (Binance klines) ----
-    // FIX 2026-12-03: jalur inkremental dulu tidak pernah menarik candle BTC sama
-    // sekali, sehingga `btc_daily_ohlcv` membeku di tanggal bootstrap terakhir
-    // (2026-11-26) dan dashboard menyajikan harga basi TANPA flag stale, karena
-    // `as_of` default = candle terakhir di DB (acuan yang mengacu ke dirinya sendiri).
-    let before = db::candle_bounds(pool).await?;
-    let last_candle = before
-        .last_date
-        .as_deref()
-        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
-    let (ohlcv_outcome, after) =
-        refresh_btc_ohlcv(pool, config, http, last_candle, sync_date).await;
-    if ohlcv_outcome.status == FetchStatus::Error || ohlcv_outcome.status == FetchStatus::RateLimited {
-        tracing::error!(
-            "refresh OHLCV BTC GAGAL: {} — dashboard akan menyajikan candle terakhir {}",
-            ohlcv_outcome.message.as_deref().unwrap_or("tanpa pesan"),
-            last_candle.map(|d| d.to_string()).unwrap_or_else(|| "?".into())
-        );
-    } else {
-        tracing::info!(
-            "refresh OHLCV BTC: {} baris, candle terakhir {}",
-            ohlcv_outcome.rows,
-            after.map(|d| d.to_string()).unwrap_or_else(|| "?".into())
-        );
+    if let Err(e) = run_fast_lane(pool, config, http, &mut report, sync_date).await {
+        tracing::error!("lane fast gagal: {e}");
     }
-    report.btc_ohlcv_outcome = Some(ohlcv_outcome);
-    report.btc_last_candle = after;
-
-    // Intermarket incremental (Binance PAXG + FRED SP500 + Yahoo fallback)
-    let intermarket = sync_intermarket(pool, http, false).await;
-    for (symbol, rows, err) in &intermarket {
-        report.intermarket_symbols.push(symbol.clone());
-        report.intermarket_rows.push((symbol.clone(), *rows));
-        if let Some(e) = err {
-            tracing::warn!("intermarket inkremental {symbol} gagal: {e}");
-        }
-    }
-    db::set_meta(
-        pool,
-        "last_intermarket_sync",
-        &Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-    )
-    .await?;
 
     let bounds = db::candle_bounds(pool).await?;
     report.btc_candles_total = bounds.count;
-
     Ok(report)
 }
+
 
 // ---------------------------------------------------------------------------
 // DB helpers yang dibutuhkan sync (akan diimplementasikan di db.rs)

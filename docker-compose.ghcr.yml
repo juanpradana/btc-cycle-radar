@@ -26,7 +26,21 @@ x-app-environment: &app-environment
   FRED_API_KEY: ${FRED_API_KEY:-}
   RUST_LOG: ${RUST_LOG:-btc_cycle_radar=info,sqlx=warn,axum=info,tower_http=info}
   TZ: ${TZ:-UTC}
-  SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-86400}
+  # --- Penjadwalan per-lane (lihat src/schedule.rs) ---
+  # Lane cepat: OHLCV BTC + intermarket. Binance klines berbobot 2/request,
+  # jadi 5 menit masih jauh di bawah limit. Menentukan seberapa segar harga
+  # dan candle harian berjalan.
+  SYNC_FAST_INTERVAL_SECONDS: ${SYNC_FAST_INTERVAL_SECONDS:-300}
+  # Lane on-chain BGeometrics. JANGAN < 3600: kuota gratis 10 req/jam dan satu
+  # putaran penuh memakai 8 endpoint. Nilai lebih kecil akan memicu 429.
+  SYNC_ONCHAIN_INTERVAL_SECONDS: ${SYNC_ONCHAIN_INTERVAL_SECONDS:-3600}
+  # Lane CoinMetrics: data publik delay ~1 hari, 6 jam sudah berlebih.
+  SYNC_COINMETRICS_INTERVAL_SECONDS: ${SYNC_COINMETRICS_INTERVAL_SECONDS:-21600}
+  # Ticker loop container: seberapa sering scheduler memeriksa "ada lane due?".
+  # Ini BUKAN frekuensi fetch — fetch tetap mengikuti tiga interval di atas.
+  SYNC_TICK_SECONDS: ${SYNC_TICK_SECONDS:-60}
+  # TTL cache harga spot realtime. 10 detik = terasa live, tetap sopan ke Binance.
+  SPOT_CACHE_TTL_SECONDS: ${SPOT_CACHE_TTL_SECONDS:-10}
 
 x-app-volumes: &app-volumes
   - btc-data:/app/data
@@ -80,12 +94,15 @@ services:
     command:
       - |
         set -u
-        interval="$${SYNC_INTERVAL_SECONDS:-86400}"
+        # Ticker pendek; tiap tick scheduler hanya menjalankan lane yang jatuh tempo
+        # (fast 5 mnt, onchain >=1 jam, coinmetrics 6 jam). Jadi loop cepat TIDAK
+        # berarti fetch cepat — keputusan ada di biner, bukan di shell.
+        tick="$${SYNC_TICK_SECONDS:-60}"
         while true; do
-          echo "[sync] $$(date -u +%Y-%m-%dT%H:%M:%SZ) mulai sinkronisasi inkremental"
-          /usr/local/bin/btc-cycle-radar sync --incremental \
-            || echo "[sync] gagal — API tetap menyajikan data tersimpan dengan is_stale=true"
-          sleep "$$interval"
+          echo "[sync] $$(date -u +%Y-%m-%dT%H:%M:%SZ) memeriksa lane yang jatuh tempo"
+          /usr/local/bin/btc-cycle-radar sync --due \
+            || echo "[sync] ada lane gagal — API tetap menyajikan data tersimpan dengan is_stale=true"
+          sleep "$$tick"
         done
     healthcheck:
       disable: true

@@ -29,12 +29,25 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub cfg: AppConfig,
     pub http: reqwest::Client,
+    /// Cache harga spot realtime (TTL pendek) — dipakai `/api/v1/spot`.
+    pub spot_cache: std::sync::Arc<crate::spot::SpotCache>,
+}
+
+impl AppState {
+    /// Bangun state dengan cache spot sesuai konfigurasi.
+    pub fn new(pool: SqlitePool, cfg: AppConfig, http: reqwest::Client) -> Self {
+        let spot_cache = std::sync::Arc::new(crate::spot::SpotCache::from_config(&cfg));
+        Self { pool, cfg, http, spot_cache }
+    }
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/meta", get(meta))
+        // Harga spot realtime (cache TTL pendek) — dipisah dari valuasi agar UI
+        // bisa polling cepat tanpa memicu perhitungan 19 indikator setiap kali.
+        .route("/api/v1/spot", get(get_spot))
         // Phase 2: Valuation & Indicators API (GET-only, read-only)
         .route("/api/v1/valuation", get(get_valuation))
         .route("/api/v1/indicators", get(get_indicators))
@@ -122,6 +135,41 @@ async fn meta(State(state): State<Arc<AppState>>) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
     }))
     .into_response()
+}
+
+/// GET /api/v1/spot — harga spot BTC realtime (cache TTL pendek).
+///
+/// Dipisahkan dari `/api/v1/valuation` supaya frontend bisa polling cepat:
+/// endpoint ini hanya menyentuh ticker Binance + cache, bukan 19 indikator.
+/// Tidak pernah mengarang angka — kegagalan selalu tampak pada `source`/`error`.
+async fn get_spot(State(state): State<Arc<AppState>>) -> Response {
+    let now = chrono::Utc::now();
+    let snap = crate::spot::resolve_spot(&state.spot_cache, &state.cfg, &state.http, now).await;
+
+    // Bila cache kosong DAN upstream gagal, sertakan candle terakhir dari DB
+    // sebagai referensi jujur (dengan tanggalnya), bukan sebagai "harga sekarang".
+    let fallback = if snap.price.is_none() {
+        match crate::db::candle_bounds(&state.pool).await {
+            Ok(b) => b.last_date,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+
+    let body = json!({
+        "ok": true,
+        "symbol": "BTCUSDT",
+        "price": snap.price,
+        "source": snap.source,
+        "as_of": snap.as_of.map(|t| t.to_rfc3339()),
+        "age_seconds": snap.age_seconds,
+        "is_stale": snap.is_stale,
+        "error": snap.error,
+        "ttl_seconds": state.spot_cache.ttl_seconds(),
+        "last_candle_date": fallback,
+    });
+    (StatusCode::OK, Json(body)).into_response()
 }
 
 /// Trigger bootstrap manual via HTTP (mis. dari UI/admin).

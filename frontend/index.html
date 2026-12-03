@@ -122,6 +122,16 @@
   .freshness.bad { color:#fca5a5; background:rgba(239,68,68,.09); border:1px solid rgba(239,68,68,.22); }
   .freshness ul { margin:.4rem 0 0; padding-left:1.1rem; }
   .freshness li { margin:.15rem 0; }
+  /* Badge harga live: hanya tampil bila backend mengonfirmasi sumbernya ticker
+     realtime (bukan candle harian). Tanpa konfirmasi, badge tidak muncul. */
+  .live-badge { display:inline-block; font-size:.6rem; font-weight:700; letter-spacing:.08em;
+    padding:.15rem .45rem; border-radius:999px; vertical-align:middle; margin-left:.4rem;
+    background:rgba(34,197,94,.15); color:#4ade80; border:1px solid rgba(34,197,94,.35); }
+  .live-badge.cached { background:rgba(59,130,246,.15); color:#93c5fd; border-color:rgba(59,130,246,.35); }
+  .live-badge.stale { background:rgba(250,204,21,.15); color:#fcd34d; border-color:rgba(250,204,21,.35); }
+  .spot-updated { font-size:.7rem; color:var(--fg-300); }
+  #spotVal.flash-up { color:#4ade80; transition:color .25s; }
+  #spotVal.flash-down { color:#fca5a5; transition:color .25s; }
   .loading { text-align:center; color:#a8b3d4; padding:2rem; }
   .hidden { display:none !important; }
   .missing-summary { color:var(--fg-200); font-size:.76rem; margin-bottom:.45rem; }
@@ -229,10 +239,13 @@
         </div>
       </div>
       <div class="card">
-        <h2>Harga Spot</h2>
+        <h2>Harga Spot <span id="spotLiveBadge" class="live-badge hidden">LIVE</span></h2>
         <div class="metric">
           <span class="metric-label">BTC/USD</span>
           <span id="spotVal" class="metric-value">—</span>
+        </div>
+        <div class="metric" style="margin-top:.2rem;">
+          <span class="metric-label" id="spotUpdated">—</span>
         </div>
         <div class="metric" style="margin-top:.55rem;">
           <span class="metric-label">200W SMA (lantai siklus)</span>
@@ -509,7 +522,11 @@ function renderValuation(v) {
 
   document.getElementById('scoreVal').textContent = fmtNum(v.valuation_score, 2);
   document.getElementById('badgeScore').textContent = 'Skor ' + fmtNum(v.valuation_score, 1);
+  // Harga awal dari payload valuasi (candle close). Polling /api/v1/spot akan
+  // segera menimpanya dengan ticker realtime bila tersedia.
   document.getElementById('spotVal').textContent = '$' + fmtNum(v.spot_price, 2);
+  currentSpotPrice = Number.isFinite(Number(v.spot_price)) && Number(v.spot_price) > 0
+    ? Number(v.spot_price) : null;
   document.getElementById('regimeVal').textContent = prettyRegime;
   document.getElementById('zoneVal').textContent = prettyZone;
   document.getElementById('buyCount').textContent = v.triggered_buy_count ?? '—';
@@ -528,15 +545,11 @@ function renderValuation(v) {
   const ma200El = document.getElementById('spotMa200w');
   const vsEl = document.getElementById('spotVsMa');
   if (sma200Val !== null) {
+    cachedSma200w = sma200Val;
     ma200El.textContent = '$' + fmtNum(sma200Val, 2);
-    if (Number.isFinite(Number(v.spot_price)) && Number(v.spot_price) > 0) {
-      const ratio = (Number(v.spot_price) / sma200Val) * 100;
-      vsEl.textContent = fmtNum(ratio, 1) + '%';
-      vsEl.style.color = ratio < 100 ? 'var(--success-400)' : ratio > 150 ? 'var(--danger-400)' : 'var(--fg-0)';
-    } else {
-      vsEl.textContent = '—';
-    }
+    refreshVsMa200();
   } else {
+    cachedSma200w = null;
     ma200El.textContent = '—';
     vsEl.textContent = '—';
   }
@@ -1373,9 +1386,148 @@ function showDashboard() {
   document.getElementById('dashboard').classList.remove('hidden');
 }
 
+// ---------------------------------------------------------------------------
+// Harga spot realtime (dipisah dari valuasi)
+//
+// Kenapa terpisah: `/api/v1/valuation` menghitung 19 indikator dari ~6000 candle
+// → tidak layak dipanggil tiap beberapa detik. `/api/v1/spot` hanya membaca
+// ticker + cache TTL pendek di backend, jadi bisa di-polling cepat.
+//
+// Aturan kejujuran: badge LIVE hanya muncul bila backend menyatakan sumbernya
+// `binance_ticker`/`binance_ticker_cached`. Bila `candle_fallback`, UI tetap
+// menampilkan harga dari payload valuasi (candle harian) TANPA badge LIVE.
+// ---------------------------------------------------------------------------
+
+const SPOT_POLL_MS = 15000;   // ticker punya cache 10s di backend; 15s aman
+const VALUATION_REFRESH_MS = 5 * 60 * 1000;  // valuasi lebih berat → 5 menit
+
+let spotPollTimer = null;
+let valuationRefreshTimer = null;
+let lastSpotPrice = null;
+
+function fmtClock(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function renderSpot(snap) {
+  const priceEl = document.getElementById('spotVal');
+  const badge = document.getElementById('spotLiveBadge');
+  const updatedEl = document.getElementById('spotUpdated');
+
+  const price = Number(snap.price);
+  const hasPrice = Number.isFinite(price) && price > 0;
+  const isLive = snap.source === 'binance_ticker' || snap.source === 'binance_ticker_cached';
+
+  if (hasPrice) {
+    // Kilat warna arah gerak — hanya isyarat visual, angkanya tetap dari backend.
+    if (lastSpotPrice !== null && Math.abs(price - lastSpotPrice) > 0.005) {
+      priceEl.classList.remove('flash-up', 'flash-down');
+      void priceEl.offsetWidth; // paksa reflow agar animasi bisa diputar ulang
+      priceEl.classList.add(price > lastSpotPrice ? 'flash-up' : 'flash-down');
+      setTimeout(() => priceEl.classList.remove('flash-up', 'flash-down'), 900);
+    }
+    lastSpotPrice = price;
+    currentSpotPrice = price;
+    priceEl.textContent = '$' + fmtNum(price, 2);
+  }
+
+  if (isLive) {
+    badge.textContent = snap.source === 'binance_ticker_cached' ? 'LIVE' : 'LIVE';
+    badge.className = 'live-badge' + (snap.source === 'binance_ticker_cached' ? ' cached' : '');
+    badge.classList.remove('hidden');
+  } else if (snap.source === 'binance_ticker_stale') {
+    badge.textContent = 'STALE';
+    badge.className = 'live-badge stale';
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+
+  // Keterangan waktu: bedakan "harga diambil" vs "data candle".
+  const clock = fmtClock(snap.as_of);
+  const age = Number(snap.age_seconds);
+  if (isLive && clock) {
+    updatedEl.textContent = Number.isFinite(age) && age > 1
+      ? `Ticker Binance • ${clock} (cache ${age}s)`
+      : `Ticker Binance • ${clock}`;
+  } else if (snap.source === 'binance_ticker_stale') {
+    updatedEl.textContent = `Harga terakhir ${clock || '—'} — gagal memperbarui`
+      + (snap.error ? ` (${snap.error})` : '');
+  } else {
+    updatedEl.textContent = snap.last_candle_date
+      ? `Ticker tidak tersedia — memakai candle ${snap.last_candle_date}`
+      : 'Ticker tidak tersedia';
+  }
+
+  // Rasio vs 200W SMA ikut dihitung ulang dengan harga live yang baru.
+  refreshVsMa200();
+}
+
+let cachedSma200w = null;
+let currentSpotPrice = null;
+
+function refreshVsMa200() {
+  const vsEl = document.getElementById('spotVsMa');
+  if (!cachedSma200w || !(cachedSma200w > 0) || !currentSpotPrice || !(currentSpotPrice > 0)) {
+    vsEl.textContent = '—';
+    return;
+  }
+  const ratio = (currentSpotPrice / cachedSma200w) * 100;
+  vsEl.textContent = fmtNum(ratio, 1) + '%';
+  vsEl.style.color = ratio < 100 ? 'var(--success-400)' : ratio > 150 ? 'var(--danger-400)' : 'var(--fg-0)';
+}
+
+async function pollSpot() {
+  try {
+    const snap = await fetchJSON(`${API}/api/v1/spot`);
+    renderSpot(snap);
+  } catch (e) {
+    // Jangan menimpa harga yang sudah tampil dengan galat; cukup catat.
+    console.warn('pollSpot gagal:', e.message);
+    const updatedEl = document.getElementById('spotUpdated');
+    if (updatedEl) updatedEl.textContent = 'Gagal menghubungi server harga';
+  }
+}
+
+function startPolling() {
+  if (spotPollTimer) clearInterval(spotPollTimer);
+  if (valuationRefreshTimer) clearInterval(valuationRefreshTimer);
+
+  pollSpot();
+  spotPollTimer = setInterval(pollSpot, SPOT_POLL_MS);
+  valuationRefreshTimer = setInterval(async () => {
+    // Refresh ringan: valuasi + indikator (bukan seluruh chart) agar tidak berat.
+    try {
+      const [val, ind] = await Promise.all([
+        fetchJSON(`${API}/api/v1/valuation`),
+        fetchJSON(`${API}/api/v1/indicators`)
+      ]);
+      if (ind.category_weights) window.categoryWeights = ind.category_weights;
+      renderValuation(val);
+      renderIndicators(ind);
+    } catch (e) {
+      console.warn('refresh valuasi gagal:', e.message);
+    }
+  }, VALUATION_REFRESH_MS);
+
+  // Hemat kuota & baterai: hentikan polling saat tab tidak terlihat.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (spotPollTimer) { clearInterval(spotPollTimer); spotPollTimer = null; }
+    } else if (!spotPollTimer) {
+      pollSpot();
+      spotPollTimer = setInterval(pollSpot, SPOT_POLL_MS);
+    }
+  });
+}
+
 async function init() {
   showDashboard();
   await loadAll();
+  startPolling();
 }
 
 document.getElementById('refreshBtn').addEventListener('click', async () => {
@@ -1383,6 +1535,7 @@ document.getElementById('refreshBtn').addEventListener('click', async () => {
   btn.textContent = 'Memuat…';
   btn.disabled = true;
   await loadAll();
+  await pollSpot();
   btn.textContent = 'Segarkan';
   btn.disabled = false;
 });

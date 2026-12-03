@@ -27,6 +27,17 @@ pub struct AppConfig {
     pub fred_api_key: Option<String>,
     /// Max endpoint BGeometrics per hari (kuota gratis 15 req/hari, 10 req/jam)
     pub bgeometrics_max_endpoints_per_day: i64,
+    /// TTL cache harga spot realtime (detik). Default 10.
+    /// Ticker Binance berbobot 2 (limit 6000/menit), jadi 6 req/menit sangat aman.
+    pub spot_cache_ttl_seconds: i64,
+    /// Interval lane cepat (detik): OHLCV BTC + intermarket. Default 300 (5 menit).
+    /// Binance klines berbobot 2/request → 12 request/jam, jauh di bawah limit.
+    pub sync_fast_interval_seconds: i64,
+    /// Interval lane on-chain BGeometrics (detik). Default 3600 (1 jam).
+    /// WAJIB ≥ 1 jam: kuota gratis 10 req/jam dan satu putaran = 8 endpoint.
+    pub sync_onchain_interval_seconds: i64,
+    /// Interval lane CoinMetrics (detik). Default 21600 (6 jam); data publik delay ~1 hari.
+    pub sync_coinmetrics_interval_seconds: i64,
 }
 
 impl AppConfig {
@@ -67,6 +78,21 @@ impl AppConfig {
         };
         let bgeometrics_max_endpoints_per_day = env_or(&get, "BGEOMETRICS_MAX_ENDPOINTS_PER_DAY", "8")
             .parse::<i64>()?;
+        // Nilai ngawur tidak boleh membuat harga beku: fallback ke default 10 detik.
+        let spot_cache_ttl_seconds = env_or(&get, "SPOT_CACHE_TTL_SECONDS", "10")
+            .parse::<i64>()
+            .unwrap_or(10);
+        // Interval per-lane: cepat (Binance) vs berkuota (BGeometrics) vs lambat (CoinMetrics).
+        let sync_fast_interval_seconds = env_or(&get, "SYNC_FAST_INTERVAL_SECONDS", "300")
+            .parse::<i64>()
+            .unwrap_or(300);
+        let sync_onchain_interval_seconds = env_or(&get, "SYNC_ONCHAIN_INTERVAL_SECONDS", "3600")
+            .parse::<i64>()
+            .unwrap_or(3600);
+        let sync_coinmetrics_interval_seconds =
+            env_or(&get, "SYNC_COINMETRICS_INTERVAL_SECONDS", "21600")
+                .parse::<i64>()
+                .unwrap_or(21600);
 
         Ok(Self {
             bind_addr,
@@ -79,6 +105,10 @@ impl AppConfig {
             bgeometrics_api_key,
             fred_api_key,
             bgeometrics_max_endpoints_per_day,
+            spot_cache_ttl_seconds,
+            sync_fast_interval_seconds,
+            sync_onchain_interval_seconds,
+            sync_coinmetrics_interval_seconds,
         })
     }
 }

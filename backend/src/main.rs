@@ -61,7 +61,43 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    let state = Arc::new(btc_cycle_radar::api::AppState::new(pool, cfg.clone(), http));
+    let state = Arc::new(btc_cycle_radar::api::AppState::new(
+        pool.clone(),
+        cfg.clone(),
+        http,
+    ));
+
+    // Kolektor liquidity heatmap, positioning futures & stream likuidasi WebSocket.
+    // Jalan di proses server karena butuh cadence sub-menit (30s) & WS persisten,
+    // terpisah dari container cron sync yang intervalnya per menit/jam.
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let collector_enabled = std::env::var("LIQUIDITY_COLLECTOR_ENABLED")
+        .map(|v| v != "false" && v != "0")
+        .unwrap_or(true);
+    let mut bg_tasks = Vec::new();
+    if collector_enabled {
+        let liq_cfg = state.liquidity_cfg;
+        bg_tasks.push(tokio::spawn(
+            btc_cycle_radar::liquidity::collector::run_orderbook_collector(
+                pool.clone(),
+                liq_cfg,
+                shutdown_rx.clone(),
+            ),
+        ));
+        bg_tasks.push(tokio::spawn(
+            btc_cycle_radar::liquidity::collector::run_positioning_collector(
+                pool.clone(),
+                liq_cfg,
+                shutdown_rx.clone(),
+            ),
+        ));
+        bg_tasks.push(tokio::spawn(
+            btc_cycle_radar::liquidity::ws_liq::run_binance_liq_stream(
+                pool.clone(),
+                shutdown_rx,
+            ),
+        ));
+    }
 
     let mut app = api::router(state.clone());
 
@@ -80,6 +116,11 @@ async fn main() -> anyhow::Result<()> {
     serve(listener, app.into_make_service())
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+
+    let _ = shutdown_tx.send(true);
+    for handle in bg_tasks {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), handle).await;
+    }
 
     Ok(())
 }

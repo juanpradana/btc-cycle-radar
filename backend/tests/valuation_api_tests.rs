@@ -464,3 +464,130 @@ async fn test_sync_status_reports_overdue_503_then_200_when_fresh() {
     assert_eq!(lanes.len(), 3);
     assert!(lanes.iter().all(|l| l.get("overdue").and_then(|v| v.as_bool()) == Some(false)));
 }
+
+#[tokio::test]
+async fn test_liquidity_endpoints_stale_when_empty_and_fresh_when_populated() {
+    use btc_cycle_radar::liquidity::{
+        positioning::PositioningSnapshot, store, BookLevel, LiquidatedSide, Liquidation, Venue,
+        DEFAULT_BUCKET_USD, DEFAULT_RANGE_PCT,
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("liq_api_test.db");
+    let url = format!("sqlite://{}", db_path.display().to_string().replace('\\', "/"));
+    let pool = db::connect(&url).await.expect("connect");
+
+    let cfg = test_config(100);
+    let state = Arc::new(AppState::new(pool.clone(), cfg, reqwest::Client::new()));
+    let app = router(state);
+
+    // 1. Saat DB kosong: status 200 (jujur), is_stale=true, data_mode eksplisit.
+    let (status, json) = get_json(&app, "/api/v1/liquidity/heatmap?window=1h").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json.get("ok").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(json.get("is_stale").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(
+        json.get("data_mode").and_then(|v| v.as_str()),
+        Some("observed_orderbook_and_executed_liquidations")
+    );
+
+    let (p_status, p_json) = get_json(&app, "/api/v1/liquidity/positioning").await;
+    assert_eq!(p_status, StatusCode::OK);
+    assert_eq!(p_json.get("is_stale").and_then(|v| v.as_bool()), Some(true));
+    assert!(p_json.get("positioning").is_some_and(|v| v.is_null()));
+
+    // 2. Parameter invalid → 400 BAD_REQUEST.
+    let (bad_w, _) = get_json(&app, "/api/v1/liquidity/heatmap?window=99d").await;
+    assert_eq!(bad_w, StatusCode::BAD_REQUEST);
+    let (bad_v, _) = get_json(&app, "/api/v1/liquidity/heatmap?venue=fake_exchange").await;
+    assert_eq!(bad_v, StatusCode::BAD_REQUEST);
+
+    // 3. Isi data segar → is_stale=false dan angka akurat.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let heat = btc_cycle_radar::liquidity::venue_heat(
+        Venue::BinanceSpot,
+        &[BookLevel { price: 42_950.0, size_btc: 2.0 }],
+        &[BookLevel { price: 43_050.0, size_btc: 1.0 }],
+        DEFAULT_BUCKET_USD,
+        DEFAULT_RANGE_PCT,
+    )
+    .expect("heat");
+    let merged = btc_cycle_radar::liquidity::merge_venues(&[heat.clone()], DEFAULT_BUCKET_USD);
+    store::insert_snapshot(
+        &pool,
+        now_ms,
+        DEFAULT_BUCKET_USD,
+        DEFAULT_RANGE_PCT,
+        Some(43_000.0),
+        &[heat],
+        &merged,
+    )
+    .await
+    .expect("insert snapshot");
+
+    store::insert_liquidations(
+        &pool,
+        &[
+            Liquidation {
+                venue: "okx".into(),
+                price: 42_900.0,
+                size_btc: 0.5,
+                liquidated_side: LiquidatedSide::Long,
+                ts_ms: now_ms - 1_000,
+            },
+            Liquidation {
+                venue: "binance_perp".into(),
+                price: 43_100.0,
+                size_btc: 0.25,
+                liquidated_side: LiquidatedSide::Short,
+                ts_ms: now_ms - 500,
+            },
+        ],
+    )
+    .await
+    .expect("insert liq");
+
+    store::insert_positioning(
+        &pool,
+        &PositioningSnapshot {
+            ts_ms: now_ms,
+            binance_oi_btc: Some(118_000.0),
+            binance_oi_usd: Some(5_074_000_000.0),
+            binance_mark_price: Some(43_000.0),
+            binance_index_price: Some(43_010.0),
+            binance_funding_rate: Some(0.0001),
+            binance_next_funding_ms: Some(now_ms + 3_600_000),
+            binance_ls_account_ratio: Some(2.5),
+            binance_long_account_pct: Some(71.4),
+            binance_top_pos_ratio: Some(1.9),
+            binance_taker_buy_sell_ratio: Some(1.15),
+            hyperliquid_oi_btc: Some(48_000.0),
+            hyperliquid_oi_usd: Some(2_064_000_000.0),
+            hyperliquid_funding_1h: Some(0.0000125),
+            hyperliquid_day_volume_usd: Some(10_000_000_000.0),
+            errors: std::collections::BTreeMap::new(),
+        },
+    )
+    .await
+    .expect("insert positioning");
+
+    let (status2, json2) = get_json(&app, "/api/v1/liquidity/heatmap?window=1h").await;
+    assert_eq!(status2, StatusCode::OK);
+    assert_eq!(json2.get("is_stale").and_then(|v| v.as_bool()), Some(false));
+    assert_eq!(
+        json2.get("liquidation_summary").and_then(|s| s.get("count")).and_then(|v| v.as_u64()),
+        Some(2)
+    );
+    assert_eq!(
+        json2.get("heatmap").and_then(|h| h.get("frames")).and_then(|f| f.as_array()).map(|a| a.len()),
+        Some(1)
+    );
+
+    let (p_status2, p_json2) = get_json(&app, "/api/v1/liquidity/positioning").await;
+    assert_eq!(p_status2, StatusCode::OK);
+    assert_eq!(p_json2.get("is_stale").and_then(|v| v.as_bool()), Some(false));
+    assert_eq!(
+        p_json2.get("positioning").and_then(|p| p.get("binance_oi_btc")).and_then(|v| v.as_f64()),
+        Some(118_000.0)
+    );
+}

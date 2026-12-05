@@ -31,13 +31,23 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Cache harga spot realtime (TTL pendek) — dipakai `/api/v1/spot`.
     pub spot_cache: std::sync::Arc<crate::spot::SpotCache>,
+    /// Konfigurasi kolektor order book & positioning.
+    pub liquidity_cfg: crate::liquidity::collector::CollectorConfig,
 }
 
 impl AppState {
     /// Bangun state dengan cache spot sesuai konfigurasi.
     pub fn new(pool: SqlitePool, cfg: AppConfig, http: reqwest::Client) -> Self {
         let spot_cache = std::sync::Arc::new(crate::spot::SpotCache::from_config(&cfg));
-        Self { pool, cfg, http, spot_cache }
+        let liquidity_cfg =
+            crate::liquidity::collector::CollectorConfig::from_source(|k| std::env::var(k).ok());
+        Self {
+            pool,
+            cfg,
+            http,
+            spot_cache,
+            liquidity_cfg,
+        }
     }
 }
 
@@ -53,6 +63,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         // Phase 2: Valuation & Indicators API (GET-only, read-only)
         .route("/api/v1/valuation", get(get_valuation))
         .route("/api/v1/indicators", get(get_indicators))
+        // Realtime Liquidity Heatmap, Executed Liquidations & Positioning (100% teramati)
+        .route("/api/v1/liquidity/heatmap", get(get_liquidity_heatmap))
+        .route("/api/v1/liquidity/positioning", get(get_liquidity_positioning))
         // Phase 3: Chart API (read-only real data)
         .route("/api/v1/chart/price", get(chart_price_handler))
         .route("/api/v1/chart/onchain", get(chart_onchain_handler))
@@ -602,4 +615,184 @@ async fn chart_backfill_indicators_handler(
         )
             .into_response(),
     }
+}
+
+#[derive(Deserialize, Default)]
+pub struct LiquidityHeatmapQuery {
+    /// Jendela waktu: `1h` (default), `6h`, atau `24h`.
+    pub window: Option<String>,
+    /// Sumber: `all` (default), `binance_spot`, `hyperliquid`, `kraken`, `okx`.
+    pub venue: Option<String>,
+    /// Batas kolom waktu (default 180, clamp 20..360).
+    pub max_cols: Option<usize>,
+}
+
+/// GET /api/v1/liquidity/heatmap — deret waktu order book gabungan + likuidasi dieksekusi.
+async fn get_liquidity_heatmap(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<LiquidityHeatmapQuery>,
+) -> Response {
+    let window_str = query.window.as_deref().unwrap_or("1h");
+    let window_ms: i64 = match window_str {
+        "15m" => 15 * 60 * 1000,
+        "1h" => 3_600 * 1000,
+        "6h" => 6 * 3_600 * 1000,
+        "24h" => 24 * 3_600 * 1000,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error_code": "invalid_window",
+                    "error": format!("window tidak dikenal '{other}'; pakai 15m, 1h, 6h, atau 24h"),
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let venue_str = query.venue.as_deref().unwrap_or("all");
+    let valid_venue = matches!(
+        venue_str,
+        "all" | "binance_spot" | "hyperliquid" | "kraken" | "okx"
+    );
+    if !valid_venue {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error_code": "invalid_venue",
+                "error": format!("venue tidak dikenal '{venue_str}'; pakai all, binance_spot, hyperliquid, kraken, atau okx"),
+            })),
+        )
+            .into_response();
+    }
+
+    let max_cols = query.max_cols.unwrap_or(180).clamp(20, 360);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let since_ms = now_ms - window_ms;
+
+    let series = match crate::liquidity::store::load_heatmap_series(
+        &state.pool,
+        since_ms,
+        venue_str,
+        max_cols,
+    )
+    .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "ok": false,
+                    "error_code": "heatmap_query_failed",
+                    "error": e.to_string(),
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let liquidations =
+        match crate::liquidity::store::load_liquidations(&state.pool, since_ms, 250).await {
+            Ok(l) => l,
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "ok": false,
+                        "error_code": "liquidations_query_failed",
+                        "error": e.to_string(),
+                    })),
+                )
+                    .into_response();
+            }
+        };
+
+    let venue_status = match crate::liquidity::store::load_venue_status(&state.pool).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "gagal baca liquidity_venue_status");
+            Vec::new()
+        }
+    };
+
+    let age_seconds = series
+        .latest_ts_ms
+        .map(|ts| ((now_ms - ts) / 1000).max(0));
+    let stale_threshold_s = state.liquidity_cfg.snapshot_interval_seconds * 2 + 15;
+    let is_stale = match age_seconds {
+        None => true,
+        Some(age) => age > stale_threshold_s,
+    };
+
+    let mut long_usd = 0.0f64;
+    let mut short_usd = 0.0f64;
+    for l in &liquidations {
+        match l.liquidated_side {
+            crate::liquidity::LiquidatedSide::Long => long_usd += l.notional_usd(),
+            crate::liquidity::LiquidatedSide::Short => short_usd += l.notional_usd(),
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "data_mode": "observed_orderbook_and_executed_liquidations",
+            "window": window_str,
+            "is_stale": is_stale,
+            "age_seconds": age_seconds,
+            "snapshot_interval_seconds": state.liquidity_cfg.snapshot_interval_seconds,
+            "heatmap": series,
+            "liquidations": liquidations,
+            "liquidation_summary": {
+                "count": liquidations.len(),
+                "long_usd": long_usd,
+                "short_usd": short_usd,
+            },
+            "venue_status": venue_status,
+        })),
+    )
+        .into_response()
+}
+
+/// GET /api/v1/liquidity/positioning — Open Interest, Funding, Long/Short & Taker Ratio terbaru.
+async fn get_liquidity_positioning(State(state): State<Arc<AppState>>) -> Response {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let latest = match crate::liquidity::store::load_latest_positioning(&state.pool).await {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "ok": false,
+                    "error_code": "positioning_query_failed",
+                    "error": e.to_string(),
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let age_seconds = latest
+        .as_ref()
+        .map(|p| ((now_ms - p.ts_ms) / 1000).max(0));
+    let stale_threshold_s = state.liquidity_cfg.positioning_interval_seconds * 3 + 15;
+    let is_stale = match age_seconds {
+        None => true,
+        Some(age) => age > stale_threshold_s,
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "is_stale": is_stale,
+            "age_seconds": age_seconds,
+            "positioning": latest,
+        })),
+    )
+        .into_response()
 }

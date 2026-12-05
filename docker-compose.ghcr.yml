@@ -41,6 +41,14 @@ x-app-environment: &app-environment
   SYNC_TICK_SECONDS: ${SYNC_TICK_SECONDS:-60}
   # TTL cache harga spot realtime. 10 detik = terasa live, tetap sopan ke Binance.
   SPOT_CACHE_TTL_SECONDS: ${SPOT_CACHE_TTL_SECONDS:-10}
+  # --- Kolektor liquidity heatmap & positioning futures ---
+  # Jalan di proses server; default 30s (bobot Binance 250/6000 = 8% kuota).
+  LIQUIDITY_COLLECTOR_ENABLED: ${LIQUIDITY_COLLECTOR_ENABLED:-true}
+  LIQUIDITY_SNAPSHOT_INTERVAL_SECONDS: ${LIQUIDITY_SNAPSHOT_INTERVAL_SECONDS:-30}
+  LIQUIDITY_POSITIONING_INTERVAL_SECONDS: ${LIQUIDITY_POSITIONING_INTERVAL_SECONDS:-60}
+  LIQUIDITY_BUCKET_USD: ${LIQUIDITY_BUCKET_USD:-100}
+  LIQUIDITY_RANGE_PCT: ${LIQUIDITY_RANGE_PCT:-0.06}
+  LIQUIDITY_RETENTION_HOURS: ${LIQUIDITY_RETENTION_HOURS:-24}
 
 x-app-volumes: &app-volumes
   - btc-data:/app/data

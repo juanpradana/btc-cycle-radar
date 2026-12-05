@@ -211,6 +211,50 @@
   }
   .chart-legend-notes span { display: inline-flex; align-items: center; gap: 0.35rem; }
   .dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; display: inline-block; }
+
+  /* ===== Liquidity heatmap (order book teramati) =====
+     Panel ini menampilkan data yang BERBEDA SIFATNYA dari chart siklus:
+     bukan valuasi mingguan, melainkan tembok order book yang hidup hari ini.
+     Karena itu diberi bingkai dan bahasa visual sendiri agar tidak tertukar. */
+  .liq-card {
+    background: var(--bg-100); box-shadow: var(--shadow-card);
+    border-radius: var(--radius-xl); padding: 1.15rem 1.25rem; margin-bottom: 1.5rem;
+  }
+  .liq-head { display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:.9rem; }
+  .liq-head h3 { font-size:.95rem; color:var(--fg-0); font-weight:600; letter-spacing:-.012em; }
+  .liq-head p { font-size:.74rem; color:var(--fg-200); margin-top:.2rem; max-width:62ch; line-height:1.45; }
+  .liq-controls { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; }
+  .liq-canvas-wrap { position:relative; width:100%; height:400px; }
+  .liq-canvas-wrap canvas { display:block; width:100%; height:100%; border-radius:var(--radius-md); }
+  .liq-tooltip {
+    position:absolute; pointer-events:none; z-index:5; padding:.4rem .55rem;
+    background:rgba(10,15,26,.96); box-shadow:0 0 0 1px var(--border-200);
+    border-radius:var(--radius-sm); font-size:.68rem; line-height:1.45;
+    color:var(--fg-50); white-space:nowrap; transform:translate(-50%,-115%);
+  }
+  .liq-tooltip b { color:#fff; font-variant-numeric:tabular-nums; }
+  .liq-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(158px,1fr)); gap:.7rem; margin-top:1rem; }
+  .liq-stat { background:rgba(255,255,255,.02); box-shadow:var(--shadow-border); border-radius:var(--radius-md); padding:.62rem .75rem; }
+  .liq-stat .k { font-size:.6rem; text-transform:uppercase; letter-spacing:.07em; color:var(--fg-300); font-weight:600; }
+  .liq-stat .v { font-size:1.02rem; font-weight:650; color:var(--fg-0); font-variant-numeric:tabular-nums; margin-top:.18rem; letter-spacing:-.02em; }
+  .liq-stat .s { font-size:.62rem; color:var(--fg-300); margin-top:.12rem; font-variant-numeric:tabular-nums; }
+  .liq-stat.bid .v { color:var(--success-400); }
+  .liq-stat.ask .v { color:var(--danger-400); }
+  .liq-legend { display:flex; gap:1rem; flex-wrap:wrap; margin-top:.7rem; font-size:.68rem; color:var(--fg-200); padding-top:.6rem; border-top:1px solid var(--border-100); }
+  .liq-legend span { display:inline-flex; align-items:center; gap:.32rem; }
+  .liq-legend .sw { width:.72rem; height:.72rem; border-radius:.15rem; display:inline-block; }
+  .liq-venues { display:flex; gap:.45rem; flex-wrap:wrap; margin-top:.75rem; }
+  .venue-chip {
+    display:inline-flex; align-items:center; gap:.32rem; font-size:.62rem; font-weight:600;
+    padding:.22rem .5rem; border-radius:var(--radius-full);
+    box-shadow:inset 0 0 0 1px var(--border-200); color:var(--fg-200);
+  }
+  .venue-chip .st { width:.42rem; height:.42rem; border-radius:50%; }
+  .venue-chip.ok .st { background:var(--success-400); }
+  .venue-chip.bad .st { background:var(--danger-400); }
+  .venue-chip.bad { color:var(--danger-300); }
+  .liq-empty { display:flex; align-items:center; justify-content:center; height:400px; text-align:center; padding:1.5rem; color:var(--fg-200); font-size:.82rem; line-height:1.6; }
+  .liq-empty code { color:var(--brand-300); font-size:.78rem; }
 </style>
 </head>
 <body>
@@ -284,6 +328,63 @@
       <h2>Panduan Aksi</h2>
       <div id="guideBox" class="guide">—</div>
     </div>
+
+    <!-- MICROSTRUCTURE: heatmap order book hidup, terpisah dari valuasi siklus -->
+    <section class="liq-card" id="liquidityCard" aria-labelledby="liquidityTitle">
+      <div class="liq-head">
+        <div>
+          <h3 id="liquidityTitle">Liquidity Heatmap · Order Book Teramati <span id="liqLiveBadge" class="live-badge hidden">LIVE</span></h3>
+          <p>Bid/ask limit order yang benar-benar terpasang di Binance Spot, Hyperliquid, Kraken & OKX. Warna lebih terang = nosional lebih besar. Tidak memodelkan level likuidasi masa depan.</p>
+        </div>
+        <div class="liq-controls" role="group" aria-label="Kontrol heatmap likuiditas">
+          <select id="liqWindow" class="chart-select" aria-label="Jendela waktu heatmap">
+            <option value="15m">15 menit</option>
+            <option value="1h" selected>1 jam</option>
+            <option value="6h">6 jam</option>
+            <option value="24h">24 jam</option>
+          </select>
+          <select id="liqVenue" class="chart-select" aria-label="Bursa heatmap">
+            <option value="all">Gabungan semua bursa</option>
+            <option value="binance_spot">Binance Spot</option>
+            <option value="hyperliquid">Hyperliquid</option>
+            <option value="kraken">Kraken</option>
+            <option value="okx">OKX Perpetual</option>
+          </select>
+          <button id="liqRefresh" class="chart-btn" type="button">Segarkan</button>
+        </div>
+      </div>
+
+      <div id="liqCanvasWrap" class="liq-canvas-wrap">
+        <canvas id="liquidityHeatmapCanvas" aria-label="Heatmap waktu dan harga kedalaman order book"></canvas>
+        <div id="liqTooltip" class="liq-tooltip hidden"></div>
+        <div id="liqEmpty" class="liq-empty">Mengumpulkan order book nyata dari bursa…<br>Data pertama muncul setelah koneksi sumber berhasil.</div>
+      </div>
+
+      <div id="liqStats" class="liq-stats">
+        <div class="liq-stat"><div class="k">Status data</div><div class="v">Mengumpulkan…</div><div class="s">belum ada snapshot</div></div>
+      </div>
+      <div class="liq-legend">
+        <span><i class="sw" style="background:rgba(74,222,128,.7)"></i>Bid · resting buy orders</span>
+        <span><i class="sw" style="background:rgba(248,113,113,.7)"></i>Ask · resting sell orders</span>
+        <span><i class="sw" style="background:#facc15;border-radius:50%"></i>Likuidasi yang benar-benar dieksekusi</span>
+        <span>Skala warna logaritmik · bucket harga $100</span>
+      </div>
+      <div id="liqVenueStatus" class="liq-venues" aria-live="polite"></div>
+    </section>
+
+    <section class="liq-card" id="positioningCard" aria-labelledby="positioningTitle">
+      <div class="liq-head">
+        <div>
+          <h3 id="positioningTitle">Futures Positioning · Data Bursa</h3>
+          <p>Open Interest, funding, long/short, dan taker-flow dari Binance Futures + Hyperliquid. Nilai yang gagal diambil tetap kosong dan menampilkan sumber error — tidak diganti nol.</p>
+        </div>
+        <span id="positioningAge" class="metric-label">—</span>
+      </div>
+      <div id="positioningStats" class="liq-stats">
+        <div class="liq-stat"><div class="k">Status data</div><div class="v">Mengumpulkan…</div></div>
+      </div>
+      <div id="positioningErrors" class="chart-legend-notes"></div>
+    </section>
 
     <!-- ================= CHARTS SECTION ================= -->
 
@@ -1521,16 +1622,418 @@ function startPolling() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (spotPollTimer) { clearInterval(spotPollTimer); spotPollTimer = null; }
-    } else if (!spotPollTimer) {
-      pollSpot();
-      spotPollTimer = setInterval(pollSpot, SPOT_POLL_MS);
+      if (liqPollTimer) { clearInterval(liqPollTimer); liqPollTimer = null; }
+    } else {
+      if (!spotPollTimer) {
+        pollSpot();
+        spotPollTimer = setInterval(pollSpot, SPOT_POLL_MS);
+      }
+      if (!liqPollTimer) {
+        loadLiquidity();
+        liqPollTimer = setInterval(loadLiquidity, LIQ_POLL_MS);
+      }
     }
   });
+  startLiquidityPolling();
+
+  document.getElementById('liqWindow').addEventListener('change', loadLiquidity);
+  document.getElementById('liqVenue').addEventListener('change', loadLiquidity);
+  document.getElementById('liqRefresh').addEventListener('click', loadLiquidity);
+  const c = document.getElementById('liquidityHeatmapCanvas');
+  c.addEventListener('mousemove', liqTooltipMove);
+  c.addEventListener('mouseleave', () => document.getElementById('liqTooltip').classList.add('hidden'));
+  window.addEventListener('resize', () => { if (liqLatest && liqLatest.data) drawLiquidityHeatmap(liqLatest.data); });
+}
+
+// ---------------------------------------------------------------------------
+// Liquidity heatmap & futures positioning
+//
+// Prinsip kejujuran panel ini:
+//  1. Semua angka berasal dari order book bursa nyata & likuidasi yang benar-benar
+//     dieksekusi. Tidak ada level likuidasi yang "diperkirakan" dari model leverage.
+//  2. Bila tidak ada snapshot, panel menyatakan "belum ada data" — tidak menggambar
+//     kanvas kosong yang tampak seperti pasar yang sepi.
+//  3. Bursa yang gagal ditampilkan sebagai chip merah beserta pesan aslinya, supaya
+//     pengguna tahu angka gabungan sedang tidak lengkap.
+// ---------------------------------------------------------------------------
+
+const LIQ_POLL_MS = 30000;
+let liqPollTimer = null;
+let liqLatest = null;
+let liqHover = null;
+
+function fmtUsdCompact(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  const abs = Math.abs(n);
+  if (abs >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+  if (abs >= 1e6) return '$' + (n / 1e6).toFixed(2) + 'M';
+  if (abs >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'K';
+  return '$' + n.toFixed(0);
+}
+
+function fmtBtc(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  if (Math.abs(n) >= 1000) return n.toFixed(0) + ' BTC';
+  return n.toFixed(2) + ' BTC';
+}
+
+/// Warna sel heatmap. Skala logaritmik karena nosional order book sangat miring:
+/// satu tembok bisa 100× lebih besar dari bucket tetangga, dan skala linear akan
+/// membuat seluruh peta tampak hitam kecuali satu titik.
+function heatColor(intensity, side) {
+  const t = Math.max(0, Math.min(1, intensity));
+  // Bid: hijau; Ask: merah. Naikkan kecerahan & saturasi bersama intensitas.
+  const alpha = 0.06 + 0.9 * Math.pow(t, 0.55);
+  return side === 'bid'
+    ? `rgba(74,222,128,${alpha.toFixed(3)})`
+    : `rgba(248,113,113,${alpha.toFixed(3)})`;
+}
+
+function renderLiqStats(data) {
+  const box = document.getElementById('liqStats');
+  const h = data.heatmap || {};
+  const bid = h.bid_summary || {};
+  const ask = h.ask_summary || {};
+  const liqSum = data.liquidation_summary || {};
+  const age = Number(data.age_seconds);
+
+  const ageText = Number.isFinite(age)
+    ? (age < 60 ? `${age} detik lalu` : `${Math.round(age / 60)} menit lalu`)
+    : 'tidak diketahui';
+
+  const cards = [
+    {
+      cls: 'bid', k: 'Tembok Bid Terkuat',
+      v: bid.wall_price_bucket != null ? '$' + fmtNum(bid.wall_price_bucket, 0) : '—',
+      s: bid.wall_notional_usd ? fmtUsdCompact(bid.wall_notional_usd) + ' pada bucket ini' : 'tidak ada',
+    },
+    {
+      cls: 'ask', k: 'Tembok Ask Terkuat',
+      v: ask.wall_price_bucket != null ? '$' + fmtNum(ask.wall_price_bucket, 0) : '—',
+      s: ask.wall_notional_usd ? fmtUsdCompact(ask.wall_notional_usd) + ' pada bucket ini' : 'tidak ada',
+    },
+    {
+      cls: '', k: 'Total Likuiditas Terlihat',
+      v: fmtUsdCompact((bid.total_notional_usd || 0) + (ask.total_notional_usd || 0)),
+      s: `${(bid.bucket_count || 0) + (ask.bucket_count || 0)} bucket · ${ageText}`,
+    },
+    {
+      cls: '', k: 'Likuidasi Tereksekusi',
+      v: String(liqSum.count != null ? liqSum.count : 0),
+      s: `long ${fmtUsdCompact(liqSum.long_usd || 0)} · short ${fmtUsdCompact(liqSum.short_usd || 0)}`,
+    },
+  ];
+
+  box.innerHTML = cards.map(c => `
+    <div class="liq-stat ${c.cls}">
+      <div class="k">${c.k}</div>
+      <div class="v">${c.v}</div>
+      <div class="s">${c.s}</div>
+    </div>`).join('');
+
+  // Status per bursa: chip hijau = sukses terakhir, merah = error terakhir.
+  const vs = document.getElementById('liqVenueStatus');
+  const statuses = data.venue_status || [];
+  const totals = (h.venue_totals || []);
+  const byVenue = new Map(totals.map(t => [t.venue, t]));
+  const names = ['binance_spot', 'hyperliquid', 'kraken', 'okx', 'binance_liq_ws', 'okx_liq'];
+
+  vs.innerHTML = names.map(name => {
+    const st = statuses.find(s => s.venue === name);
+    const ok = !!(st && st.last_ok_ms) && !(st && st.last_error_ms && st.last_error_ms > (st.last_ok_ms || 0));
+    const t = byVenue.get(name);
+    const label = name.replace(/_/g, ' ');
+    const share = t ? ` · ${fmtUsdCompact(t.total_notional_usd)}` : '';
+    const title = st && st.last_error ? st.last_error : (ok ? 'sehat' : 'belum ada data');
+    return `<span class="venue-chip ${ok ? 'ok' : 'bad'}" title="${String(title).replace(/"/g, '&quot;')}">
+      <i class="st"></i>${label}${share}</span>`;
+  }).join('');
+
+  const badge = document.getElementById('liqLiveBadge');
+  if (data.is_stale) {
+    badge.textContent = 'STALE';
+    badge.className = 'live-badge stale';
+    badge.classList.remove('hidden');
+  } else {
+    badge.textContent = 'LIVE';
+    badge.className = 'live-badge';
+    badge.classList.remove('hidden');
+  }
+}
+
+/// Gambar heatmap ke canvas memakai DOM API (bukan Chart.js) karena bentuk datanya
+/// matriks 2D (waktu × harga) yang tidak cocok dengan model dataset Chart.js.
+function drawLiquidityHeatmap(data) {
+  const canvas = document.getElementById('liquidityHeatmapCanvas');
+  const empty = document.getElementById('liqEmpty');
+  const h = data.heatmap || {};
+  const frames = (h.frames || []).filter(f => f.cells && f.cells.length);
+
+  if (!frames.length) {
+    canvas.style.display = 'none';
+    empty.style.display = 'flex';
+    empty.innerHTML = 'Belum ada snapshot order book tersimpan.<br>' +
+      'Kolektor berjalan tiap ' + (data.snapshot_interval_seconds || 30) + ' detik dari bursa nyata — ' +
+      'muat ulang sebentar lagi.<br><span style="color:#64748b;font-size:.75rem">' +
+      'Endpoint: <code>/api/v1/liquidity/heatmap</code></span>';
+    return;
+  }
+  canvas.style.display = 'block';
+  empty.style.display = 'none';
+
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = canvas.clientWidth || 800;
+  const cssH = canvas.clientHeight || 400;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  // Rentang harga: ambil dari seluruh frame, lalu bulatkan ke bucket $100.
+  let lo = Infinity, hi = -Infinity, maxNotional = 0;
+  frames.forEach(f => f.cells.forEach(c => {
+    lo = Math.min(lo, c[0]);
+    hi = Math.max(hi, c[0]);
+    maxNotional = Math.max(maxNotional, c[1] || 0, c[2] || 0);
+  }));
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
+    canvas.style.display = 'none';
+    empty.style.display = 'flex';
+    empty.textContent = 'Snapshot ada, tetapi rentang harga tidak valid.';
+    return;
+  }
+
+  const padL = 62, padR = 74, padT = 10, padB = 26;
+  const plotW = Math.max(10, cssW - padL - padR);
+  const plotH = Math.max(10, cssH - padT - padB);
+  const bucket = h.bucket_usd > 0 ? h.bucket_usd : 100;
+  const rows = Math.max(1, Math.round((hi - lo) / bucket) + 1);
+  const rowH = plotH / rows;
+
+  const priceToY = (p) => padT + plotH - ((p - lo) / bucket + 0.5) * rowH;
+  const colW = plotW / frames.length;
+  const logMax = Math.log1p(maxNotional);
+
+  // Sel heatmap
+  frames.forEach((f, xi) => {
+    const x = padL + xi * colW;
+    f.cells.forEach(c => {
+      const [p, bid, ask] = c;
+      const y = priceToY(p);
+      if (bid > 0) {
+        ctx.fillStyle = heatColor(Math.log1p(bid) / logMax, 'bid');
+        ctx.fillRect(x, y - rowH / 2, Math.max(1, colW), Math.max(1, rowH));
+      }
+      if (ask > 0) {
+        ctx.fillStyle = heatColor(Math.log1p(ask) / logMax, 'ask');
+        ctx.fillRect(x, y - rowH / 2, Math.max(1, colW), Math.max(1, rowH));
+      }
+    });
+  });
+
+  // Garis harga tengah (mid) per frame — hanya bagian yang terisi.
+  const midPts = [];
+  frames.forEach((f, xi) => {
+    const p = Number(f.mid_price);
+    if (Number.isFinite(p) && p > 0) {
+      midPts.push([padL + xi * colW + colW / 2, priceToY(p)]);
+    }
+  });
+  if (midPts.length > 1) {
+    ctx.beginPath();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(56,189,248,.95)';
+    midPts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.stroke();
+  }
+
+  // Likuidasi tereksekusi: radius ikut besar nosional.
+  const liqMax = Math.max(1, ...(data.liquidations || []).map(l => Math.abs(l.notional_usd || 0)));
+  (data.liquidations || []).forEach(l => {
+    const p = Number(l.price);
+    if (!Number.isFinite(p) || p < lo - bucket || p > hi + bucket) return;
+    // Waktu → kolom: interpolasi antara frame pertama & terakhir.
+    const t0 = frames[0].ts_ms, t1 = frames[frames.length - 1].ts_ms;
+    const frac = t1 > t0 ? Math.max(0, Math.min(1, (l.ts_ms - t0) / (t1 - t0))) : 1;
+    const x = padL + frac * plotW;
+    const y = Math.max(padT, Math.min(padT + plotH, priceToY(p)));
+    const r = 1.6 + 4.4 * Math.sqrt(Math.abs(l.notional_usd || 0) / liqMax);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = l.liquidated_side === 'long'
+      ? 'rgba(250,204,21,.75)'
+      : 'rgba(192,132,252,.75)';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(10,15,26,.85)';
+    ctx.stroke();
+  });
+
+  // Depth profile di kanan: likuiditas snapshot terakhir per baris harga.
+  const last = frames[frames.length - 1];
+  const profile = new Map();
+  last.cells.forEach(c => profile.set(Math.round(c[0] / bucket), [c[1] || 0, c[2] || 0]));
+  let profMax = 0;
+  profile.forEach(([b, a]) => { profMax = Math.max(profMax, b, a); });
+  if (profMax > 0) {
+    for (let r = 0; r < rows; r++) {
+      const p = lo + r * bucket;
+      const hit = profile.get(Math.round(p / bucket));
+      if (!hit) continue;
+      const y = priceToY(p);
+      const wBid = (hit[0] / profMax) * (padR - 14);
+      const wAsk = (hit[1] / profMax) * (padR - 14);
+      if (wBid > 0) {
+        ctx.fillStyle = 'rgba(74,222,128,.55)';
+        ctx.fillRect(padL + plotW + 6, y - rowH / 2, wBid, Math.max(1, rowH * 0.45));
+      }
+      if (wAsk > 0) {
+        ctx.fillStyle = 'rgba(248,113,113,.55)';
+        ctx.fillRect(padL + plotW + 6, y + (rowH * 0.05), wAsk, Math.max(1, rowH * 0.45));
+      }
+    }
+  }
+
+  // Sumbu harga (kiri)
+  ctx.fillStyle = 'rgba(148,163,184,.85)';
+  ctx.font = '10px ui-monospace, monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const gridStep = Math.max(1, Math.round(rows / 8));
+  for (let r = 0; r < rows; r += gridStep) {
+    const p = lo + r * bucket;
+    ctx.fillText('$' + fmtNum(p, 0), padL - 6, priceToY(p));
+  }
+
+  // Sumbu waktu (bawah)
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const tStep = Math.max(1, Math.round(frames.length / 6));
+  for (let i = 0; i < frames.length; i += tStep) {
+    const d = new Date(frames[i].ts_ms);
+    const lbl = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    ctx.fillText(lbl, padL + i * colW + colW / 2, padT + plotH + 6);
+  }
+
+  // Label kolom "kedalaman sekarang"
+  ctx.save();
+  ctx.translate(padL + plotW + 40, padT + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(148,163,184,.7)';
+  ctx.font = '9px system-ui, sans-serif';
+  ctx.fillText('kedalaman sekarang', 0, 0);
+  ctx.restore();
+
+  // Simpan geometri untuk tooltip
+  liqLatest = { data, frames, lo, hi, bucket, padL, padT, plotW, plotH, colW, rowH, cssW, cssH, priceToY };
+}
+
+function liqTooltipMove(ev) {
+  if (!liqLatest) return;
+  const tip = document.getElementById('liqTooltip');
+  const canvas = document.getElementById('liquidityHeatmapCanvas');
+  const rect = canvas.getBoundingClientRect();
+  const x = ev.clientX - rect.left;
+  const y = ev.clientY - rect.top;
+  const g = liqLatest;
+
+  if (x < g.padL || x > g.padL + g.plotW || y < g.padT || y > g.padT + g.plotH) {
+    tip.classList.add('hidden');
+    return;
+  }
+  const xi = Math.max(0, Math.min(g.frames.length - 1, Math.floor((x - g.padL) / g.colW)));
+  const f = g.frames[xi];
+  const price = g.lo + Math.round((g.padT + g.plotH - y) / g.rowH - 0.5) * g.bucket;
+  const hit = f.cells.find(c => Math.abs(c[0] - price) < g.bucket / 2);
+
+  const time = new Date(f.ts_ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  tip.innerHTML =
+    `<b>$${fmtNum(price, 0)}</b> · ${time}<br>` +
+    `Bid <b>${hit ? fmtUsdCompact(hit[1]) : '—'}</b> · Ask <b>${hit ? fmtUsdCompact(hit[2]) : '—'}</b>` +
+    (f.mid_price ? `<br>Mid <b>$${fmtNum(f.mid_price, 1)}</b>` : '');
+
+  tip.style.left = (g.padL + xi * g.colW + g.colW / 2) + 'px';
+  tip.style.top = y + 'px';
+  tip.classList.remove('hidden');
+}
+
+function renderPositioning(payload) {
+  const box = document.getElementById('positioningStats');
+  const errBox = document.getElementById('positioningErrors');
+  const ageEl = document.getElementById('positioningAge');
+  const p = payload.positioning;
+
+  const age = Number(payload.age_seconds);
+  ageEl.textContent = payload.is_stale
+    ? (Number.isFinite(age) ? `basi ${Math.round(age / 60)} menit` : 'belum ada data')
+    : (Number.isFinite(age) ? `diperbarui ${age < 60 ? age + ' detik' : Math.round(age / 60) + ' menit'} lalu` : '—');
+
+  if (!p) {
+    box.innerHTML = '<div class="liq-stat"><div class="k">Status data</div><div class="v">Belum ada snapshot</div>' +
+      '<div class="s">kolektor positioning belum menghasilkan data</div></div>';
+    errBox.textContent = '';
+    return;
+  }
+
+  const fundingPct = (v) => Number.isFinite(Number(v)) ? (Number(v) * 100).toFixed(4) + '%' : '—';
+  const oiTotal = (Number(p.binance_oi_usd) || 0) + (Number(p.hyperliquid_oi_usd) || 0);
+
+  const cards = [
+    { k: 'Open Interest (USD)', v: oiTotal > 0 ? fmtUsdCompact(oiTotal) : '—', s: 'Binance + Hyperliquid' },
+    { k: 'Funding Binance (8j)', v: fundingPct(p.binance_funding_rate),
+      s: Number(p.binance_funding_rate) > 0 ? 'long bayar short' : (Number(p.binance_funding_rate) < 0 ? 'short bayar long' : '—') },
+    { k: 'Akun Long / Short', v: Number.isFinite(Number(p.binance_ls_account_ratio)) ? Number(p.binance_ls_account_ratio).toFixed(2) + '×' : '—',
+      s: Number.isFinite(Number(p.binance_long_account_pct)) ? Number(p.binance_long_account_pct).toFixed(1) + '% akun long' : '—' },
+    { k: 'Top Trader L/S', v: Number.isFinite(Number(p.binance_top_pos_ratio)) ? Number(p.binance_top_pos_ratio).toFixed(2) + '×' : '—', s: 'rasio posisi top trader' },
+    { k: 'Taker Buy/Sell', v: Number.isFinite(Number(p.binance_taker_buy_sell_ratio)) ? Number(p.binance_taker_buy_sell_ratio).toFixed(3) + '×' : '—',
+      s: Number(p.binance_taker_buy_sell_ratio) > 1 ? 'taker agresif membeli' : 'taker agresif menjual' },
+    { k: 'OI Hyperliquid', v: Number.isFinite(Number(p.hyperliquid_oi_btc)) ? fmtBtc(p.hyperliquid_oi_btc) : '—', s: 'perp DEX' },
+  ];
+
+  box.innerHTML = cards.map(c => `
+    <div class="liq-stat"><div class="k">${c.k}</div><div class="v">${c.v}</div><div class="s">${c.s}</div></div>`).join('');
+
+  const errs = p.errors || {};
+  const keys = Object.keys(errs);
+  errBox.innerHTML = keys.length
+    ? `<span style="color:#fca5a5">Sumber gagal (nilai dibiarkan kosong, bukan diisi nol): ` +
+      keys.map(k => `${k} — ${String(errs[k]).slice(0, 90)}`).join(' · ') + '</span>'
+    : '<span style="color:#4ade80">Semua sumber positioning berhasil diambil.</span>';
+}
+
+async function loadLiquidity() {
+  const win = document.getElementById('liqWindow').value || '1h';
+  const venue = document.getElementById('liqVenue').value || 'all';
+  try {
+    const [heat, pos] = await Promise.all([
+      fetchJSON(`${API}/api/v1/liquidity/heatmap?window=${encodeURIComponent(win)}&venue=${encodeURIComponent(venue)}`),
+      fetchJSON(`${API}/api/v1/liquidity/positioning`),
+    ]);
+    renderLiqStats(heat);
+    drawLiquidityHeatmap(heat);
+    renderPositioning(pos);
+  } catch (e) {
+    console.warn('loadLiquidity gagal:', e.message);
+    const empty = document.getElementById('liqEmpty');
+    document.getElementById('liquidityHeatmapCanvas').style.display = 'none';
+    empty.style.display = 'flex';
+    empty.textContent = `Gagal memuat data likuiditas: ${e.message}`;
+  }
+}
+
+function startLiquidityPolling() {
+  if (liqPollTimer) clearInterval(liqPollTimer);
+  liqPollTimer = setInterval(loadLiquidity, LIQ_POLL_MS);
 }
 
 async function init() {
   showDashboard();
   await loadAll();
+  await loadLiquidity();
   startPolling();
 }
 

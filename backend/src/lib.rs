@@ -12,3 +12,4 @@ pub mod engine;
 pub mod chart;
 pub mod spot;
 pub mod schedule;
+pub mod liquidity;

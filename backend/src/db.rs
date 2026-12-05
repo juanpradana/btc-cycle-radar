@@ -10,6 +10,7 @@ const SCHEMA_SQL: &str = include_str!("../migrations/0001_initial_schema.sql");
 const SCHEMA_SQL_2: &str = include_str!("../migrations/0002_score_history.sql");
 const SCHEMA_SQL_3: &str = include_str!("../migrations/0003_score_history_step.sql");
 const SCHEMA_SQL_4: &str = include_str!("../migrations/0004_indicator_history.sql");
+const SCHEMA_SQL_5: &str = include_str!("../migrations/0005_liquidity_heatmap.sql");
 
 /// Koneksi SQLite pool dengan WAL mode, busy_timeout >= 30s, FK on.
 pub async fn connect(database_url: &str) -> Result<SqlitePool> {
@@ -57,7 +58,12 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
         .execute(pool)
         .await
         .context("apply schema migration 0004")?;
-    set_meta(pool, "schema_version", "0004").await?;
+    // 0005: Liquidity heatmap snapshots, liquidation events & futures positioning
+    sqlx::raw_sql(SCHEMA_SQL_5)
+        .execute(pool)
+        .await
+        .context("apply schema migration 0005")?;
+    set_meta(pool, "schema_version", "0005").await?;
     Ok(())
 }
 

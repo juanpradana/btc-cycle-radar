@@ -366,7 +366,8 @@
       <div class="liq-legend">
         <span><i class="sw" style="background:rgba(74,222,128,.7)"></i>Bid · resting buy orders</span>
         <span><i class="sw" style="background:rgba(248,113,113,.7)"></i>Ask · resting sell orders</span>
-        <span><i class="sw" style="background:#facc15;border-radius:50%"></i>Likuidasi yang benar-benar dieksekusi</span>
+        <span><i class="sw" style="background:#facc15;border-radius:50%"></i>Long terlikuidasi (eksekusi riil)</span>
+        <span><i class="sw" style="background:#c084fc;border-radius:50%"></i>Short terlikuidasi (eksekusi riil)</span>
         <span>Skala warna logaritmik · bucket harga $100</span>
       </div>
       <div id="liqVenueStatus" class="liq-venues" aria-live="polite"></div>
@@ -1806,7 +1807,7 @@ function drawLiquidityHeatmap(data) {
     return;
   }
 
-  const padL = 62, padR = 74, padT = 10, padB = 26;
+  const padL = 62, padR = 82, padT = 22, padB = 26;
   const plotW = Math.max(10, cssW - padL - padR);
   const plotH = Math.max(10, cssH - padT - padB);
   const bucket = h.bucket_usd > 0 ? h.bucket_usd : 100;
@@ -1850,25 +1851,26 @@ function drawLiquidityHeatmap(data) {
     ctx.stroke();
   }
 
-  // Likuidasi tereksekusi: radius ikut besar nosional.
-  const liqMax = Math.max(1, ...(data.liquidations || []).map(l => Math.abs(l.notional_usd || 0)));
-  (data.liquidations || []).forEach(l => {
+  // Likuidasi tereksekusi: hanya plot yang berada dalam rentang waktu snapshot
+  // agar likuidasi lama (sebelum kolektor menyala) tidak menumpuk di tepi kiri.
+  const t0 = frames[0].ts_ms, t1 = frames[frames.length - 1].ts_ms;
+  const visibleLiqs = (data.liquidations || []).filter(l => l.ts_ms >= t0 && l.ts_ms <= t1);
+  const liqMax = Math.max(1, ...visibleLiqs.map(l => Math.abs(l.notional_usd || 0)));
+  visibleLiqs.forEach(l => {
     const p = Number(l.price);
     if (!Number.isFinite(p) || p < lo - bucket || p > hi + bucket) return;
-    // Waktu → kolom: interpolasi antara frame pertama & terakhir.
-    const t0 = frames[0].ts_ms, t1 = frames[frames.length - 1].ts_ms;
-    const frac = t1 > t0 ? Math.max(0, Math.min(1, (l.ts_ms - t0) / (t1 - t0))) : 1;
+    const frac = t1 > t0 ? (l.ts_ms - t0) / (t1 - t0) : 1;
     const x = padL + frac * plotW;
     const y = Math.max(padT, Math.min(padT + plotH, priceToY(p)));
-    const r = 1.6 + 4.4 * Math.sqrt(Math.abs(l.notional_usd || 0) / liqMax);
+    const r = 1.8 + 4.2 * Math.sqrt(Math.abs(l.notional_usd || 0) / liqMax);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = l.liquidated_side === 'long'
-      ? 'rgba(250,204,21,.75)'
-      : 'rgba(192,132,252,.75)';
+      ? 'rgba(250,204,21,.82)'
+      : 'rgba(192,132,252,.82)';
     ctx.fill();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(10,15,26,.85)';
+    ctx.strokeStyle = 'rgba(10,15,26,.9)';
     ctx.stroke();
   });
 
@@ -1918,15 +1920,12 @@ function drawLiquidityHeatmap(data) {
     ctx.fillText(lbl, padL + i * colW + colW / 2, padT + plotH + 6);
   }
 
-  // Label kolom "kedalaman sekarang"
-  ctx.save();
-  ctx.translate(padL + plotW + 40, padT + plotH / 2);
-  ctx.rotate(-Math.PI / 2);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(148,163,184,.7)';
-  ctx.font = '9px system-ui, sans-serif';
-  ctx.fillText('kedalaman sekarang', 0, 0);
-  ctx.restore();
+  // Label header kolom depth profile di atas bar (tidak menumpuk bar)
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = 'rgba(148,163,184,.78)';
+  ctx.font = '9.5px system-ui, sans-serif';
+  ctx.fillText('Kedalaman', padL + plotW + 6, 4);
 
   // Simpan geometri untuk tooltip
   liqLatest = { data, frames, lo, hi, bucket, padL, padT, plotW, plotH, colW, rowH, cssW, cssH, priceToY };

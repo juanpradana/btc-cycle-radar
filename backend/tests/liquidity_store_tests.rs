@@ -429,6 +429,30 @@ async fn venue_status_tracks_success_and_failure_transitions() {
 }
 
 #[tokio::test]
+async fn venue_status_success_clears_previous_error() {
+    let pool = fresh_pool().await;
+
+    store::record_venue_status(&pool, "okx", false, Some("HTTP 429"), 1_000)
+        .await
+        .expect("fail first");
+    let s = store::load_venue_status(&pool).await.expect("load");
+    let okx = s.iter().find(|x| x.venue == "okx").expect("okx");
+    assert_eq!(okx.last_error.as_deref(), Some("HTTP 429"));
+    assert_eq!(okx.last_ok_ms, None);
+
+    // Setelah pulih, error lama HARUS hilang — kalau tidak, UI akan menandai bursa
+    // yang sudah sehat sebagai merah selamanya.
+    store::record_venue_status(&pool, "okx", true, None, 2_000)
+        .await
+        .expect("recover");
+    let s = store::load_venue_status(&pool).await.expect("load");
+    let okx = s.iter().find(|x| x.venue == "okx").expect("okx");
+    assert_eq!(okx.last_ok_ms, Some(2_000));
+    assert_eq!(okx.last_error, None, "error lama harus dibersihkan saat pulih");
+    assert_eq!(okx.last_error_ms, None);
+}
+
+#[tokio::test]
 async fn empty_heatmap_series_is_reported_as_empty_not_zero_filled() {
     let pool = fresh_pool().await;
     let series = store::load_heatmap_series(&pool, 0, "all", 180)

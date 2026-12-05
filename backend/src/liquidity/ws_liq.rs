@@ -4,7 +4,16 @@
 //! bursa mengirim satu event setiap kali order likuidasi terjadi pada `BTCUSDT`
 //! (maksimal 1 snapshot/detik saat likuidasi terjadi; hening saat tidak ada likuidasi).
 //!
-//! Data **tidak** pernah diarang saat stream hening atau terputus: konektor hanya
+//! # Batas yang harus diakui, bukan disembunyikan
+//!
+//! Dokumentasi Binance menyatakan stream ini mempublikasikan **hanya satu order
+//! terbesar per simbol per 1000 ms** — bukan setiap order. Saat pasar kacau (persis
+//! ketika likuidasi paling banyak), angka yang terlihat adalah **lantai**, bukan total.
+//! Karena itu UI tidak menyebut panel ini "total likuidasi", melainkan
+//! "likuidasi tereksekusi (teramati)" dengan disclaimer eksplisit. Menyajikan angka
+//! ini seolah lengkap akan melanggar aturan anti-data-palsu proyek.
+//!
+//! Data **tidak** pernah dikarang saat stream hening atau terputus: konektor hanya
 //! melakukan reconnect dengan backoff eksponensial (2s → 60s), sedangkan peristiwa
 //! historis tetap dibaca dari SQLite (`liquidation_events`, termasuk dari OKX REST).
 

@@ -160,7 +160,7 @@ pub async fn insert_positioning(pool: &SqlitePool, snap: &PositioningSnapshot) -
     let errors_json = if snap.errors.is_empty() {
         None
     } else {
-        Some(serde_json::to_string(&snap.errors).unwrap_or_else(|_| "{}".into()))
+        Some(serde_json::to_string(&snap.errors).context("serialisasi errors positioning")?)
     };
 
     sqlx::query(
@@ -225,8 +225,10 @@ pub async fn record_venue_status(
         "INSERT INTO liquidity_venue_status (venue, last_ok_ms, last_error, last_error_ms)
          VALUES (?, ?, NULL, NULL)
          ON CONFLICT(venue) DO UPDATE SET
-             last_ok_ms = excluded.last_ok_ms,
-             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')"
+             last_ok_ms    = excluded.last_ok_ms,
+             last_error    = NULL,
+             last_error_ms = NULL,
+             updated_at    = strftime('%Y-%m-%dT%H:%M:%SZ','now')"
     } else {
         "INSERT INTO liquidity_venue_status (venue, last_ok_ms, last_error, last_error_ms)
          VALUES (?, NULL, ?, ?)

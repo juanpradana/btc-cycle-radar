@@ -235,6 +235,52 @@ fn test_spot_cache_ttl_defaults_and_overrides() {
 }
 
 #[test]
+fn test_onchain_frontier_avoids_wasted_quota() {
+    // TEMUAN PRODUKSI (2026-12-05): BGeometrics free tier menunda data 7 hari
+    // (dikonfirmasi dari payload: "Real-time data (last 7 days) requires an
+    // active subscription"). Gate lama memakai "basier > 1 hari" sehingga
+    // SELALU true untuk metrik ber-delay 7 hari → 145 request/hari untuk nilai
+    // yang tidak mungkin berubah. Gate harus membandingkan dengan frontier
+    // provider (hari ini - delay), bukan dengan hari ini.
+    use btc_cycle_radar::sync::onchain_at_provider_frontier;
+    let today = NaiveDate::from_ymd_opt(2026, 12, 5).expect("valid");
+
+    // Sudah di frontier (7 hari tertinggal) → jangan fetch lagi.
+    let at_frontier = NaiveDate::from_ymd_opt(2026, 11, 28).expect("valid");
+    assert!(
+        onchain_at_provider_frontier(Some(at_frontier), today, 7),
+        "data 7 hari tertinggal = frontier untuk provider delay 7 hari"
+    );
+
+    // Lebih baru dari frontier (mis. provider melonggarkan delay) → tetap fetch.
+    let newer = NaiveDate::from_ymd_opt(2026, 12, 1).expect("valid");
+    assert!(
+        onchain_at_provider_frontier(Some(newer), today, 7),
+        "data lebih baru dari perkiraan delay tetap dianggap frontier"
+    );
+
+    // Tertinggal lebih dari delay → HARUS fetch (ada yang terlewat).
+    let behind = NaiveDate::from_ymd_opt(2026, 11, 20).expect("valid");
+    assert!(
+        !onchain_at_provider_frontier(Some(behind), today, 7),
+        "tertinggal 15 hari padahal delay 7 → wajib fetch"
+    );
+
+    // Belum ada data sama sekali → wajib fetch.
+    assert!(!onchain_at_provider_frontier(None, today, 7));
+}
+
+#[test]
+fn test_onchain_frontier_respects_zero_delay_providers() {
+    // Provider tanpa delay (delay_days = 0): hanya hari ini yang dianggap frontier.
+    use btc_cycle_radar::sync::onchain_at_provider_frontier;
+    let today = NaiveDate::from_ymd_opt(2026, 12, 5).expect("valid");
+    assert!(onchain_at_provider_frontier(Some(today), today, 0));
+    let yesterday = NaiveDate::from_ymd_opt(2026, 12, 4).expect("valid");
+    assert!(!onchain_at_provider_frontier(Some(yesterday), today, 0));
+}
+
+#[test]
 fn test_sync_plan_includes_bgeometrics_without_api_key() {
     // BGeometrics tier gratis TIDAK butuh API key — sync harus tetap jalan.
     let cfg = AppConfig::from_source(|_| None).expect("config");

@@ -9,7 +9,7 @@
 //!    yang datanya sudah lengkap agar tidak membuang kuota.
 
 use btc_cycle_radar::onchain::coinmetrics::{
-    build_onchain_series, parse_coinmetrics_timeseries,
+    build_onchain_series, nupl_from_mvrv, parse_coinmetrics_timeseries,
 };
 use btc_cycle_radar::sync::{decide_metric_sync, MetricSyncDecision};
 use chrono::NaiveDate;
@@ -100,6 +100,60 @@ fn build_onchain_series_skips_uncovered_metrics_and_derives_realized_price() {
         !series.contains_key("price_cm"),
         "price_cm adalah perantara, jangan disimpan"
     );
+}
+
+#[test]
+fn build_onchain_series_derives_nupl_from_mvrv() {
+    // NUPL = 1 - 1/MVRV adalah identitas matematis (NUPL = (MarketCap-RealizedCap)/MarketCap
+    // dan MVRV = MarketCap/RealizedCap). Dipakai untuk mendapat NUPL yang LEBIH SEGAR:
+    // CoinMetrics Community menerbitkan MVRV harian (delay ~1-2 hari), sedangkan
+    // BGeometrics free tier menunda 7 hari.
+    //
+    // Validasi terhadap nilai riil produksi 2026-11-28:
+    //   BGeometrics nupl = 0.10810, CoinMetrics mvrv = 1.1200
+    //   hitungan 1 - 1/1.12 = 0.107143 → selisih 0.00096 (0.9% relatif)
+    let payload = parse_coinmetrics_timeseries(PAYLOAD_WITH_NULLS).expect("parse");
+    let series = build_onchain_series(&payload.data, d("2010-07-01"), d("2011-12-31"));
+
+    let nupl = series.get("nupl_cm").expect("nupl_cm harus diderivasi");
+    assert_eq!(nupl.len(), 1, "hanya tanggal yang punya MVRV valid");
+    assert_eq!(nupl[0].date, d("2011-01-01"));
+    // MVRV 1.5 → 1 - 1/1.5 = 0.333333...
+    assert!(
+        (nupl[0].value - (1.0 - 1.0 / 1.5)).abs() < 1e-9,
+        "expected {}, got {}",
+        1.0 - 1.0 / 1.5,
+        nupl[0].value
+    );
+}
+
+#[test]
+fn nupl_derivation_matches_real_production_reference() {
+    // Nilai referensi nyata dari DB produksi (2026-11-28):
+    //   BGeometrics nupl = 0.10810 | CoinMetrics mvrv_cm = 1.1200
+    // Derivasinya harus berada dalam toleransi 1% relatif — cukup dekat untuk
+    // dipakai sebagai sumber lebih segar, dan selisihnya dilaporkan sebagai provenance.
+    let mvrv = 1.1200_f64;
+    let derived = 1.0 - 1.0 / mvrv;
+    let reference = 0.10810_f64;
+    let rel_err = (derived - reference).abs() / reference;
+    assert!(
+        rel_err < 0.01,
+        "derivasi {derived} vs referensi {reference} = {:.3}% (harus < 1%)",
+        rel_err * 100.0
+    );
+}
+
+#[test]
+fn nupl_derivation_discards_unusable_mvrv() {
+    // MVRV <= 0 atau non-finite tidak menghasilkan NUPL yang bermakna:
+    // jangan simpan angka karangan.
+    assert!(nupl_from_mvrv(0.0).is_none());
+    assert!(nupl_from_mvrv(-1.5).is_none());
+    assert!(nupl_from_mvrv(f64::NAN).is_none());
+    assert!(nupl_from_mvrv(f64::INFINITY).is_none());
+    // MVRV valid
+    assert!((nupl_from_mvrv(2.0).expect("valid") - 0.5).abs() < 1e-12);
 }
 
 #[test]

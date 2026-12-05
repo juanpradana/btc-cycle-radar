@@ -33,6 +33,33 @@ pub enum MetricSyncDecision {
     SkipFresh,
 }
 
+/// Apakah metrik on-chain sudah berada di **frontier provider**?
+///
+/// # Kenapa bukan sekadar "lebih tua dari 1 hari"
+///
+/// Gate lama memakai `(hari_ini - tanggal_terakhir) > 1 hari`. Untuk provider yang
+/// **menunda data 7 hari** (BGeometrics free tier — dikonfirmasi langsung dari
+/// payload: `"delayed":true, "message":"Real-time data (last 7 days) requires an
+/// active subscription"`), tanggal terakhir SELALU 7 hari tertinggal, sehingga
+/// kondisi itu selalu benar. Efek nyatanya di produksi: **145 request/hari** untuk
+/// nilai yang secara matematis tidak mungkin berubah — membuang kuota 10 req/jam
+/// yang justru dibutuhkan metrik lain.
+///
+/// Perbandingan yang benar adalah terhadap **frontier** (`hari_ini - delay_days`),
+/// bukan terhadap hari ini. Data yang sudah mencapai frontier dianggap selesai;
+/// yang masih tertinggal lebih jauh berarti ada baris yang belum tersimpan.
+pub fn onchain_at_provider_frontier(
+    latest: Option<NaiveDate>,
+    today: NaiveDate,
+    delay_days: i64,
+) -> bool {
+    let Some(latest) = latest else {
+        return false; // belum ada data → wajib fetch
+    };
+    let frontier = today - chrono::Duration::days(delay_days.max(0));
+    latest >= frontier
+}
+
 /// Tentukan apakah metrik perlu di-fetch atau bisa di-skip demi hemat kuota.
 /// - Belum ada data (rows == 0) → Fetch
 /// - Data pendek (< MIN_HISTORY_ROWS) → Fetch (backfill histori)
@@ -533,6 +560,23 @@ pub async fn run_full_sync(
             continue;
         }
 
+        // Riwayat sudah lengkap DAN sudah di frontier provider → jangan fetch.
+        // Provider menunda 7 hari; membandingkan dengan hari ini akan selalu
+        // "stale" dan membakar kuota untuk nilai yang tidak mungkin berubah.
+        if existing_rows >= MIN_HISTORY_ROWS
+            && onchain_at_provider_frontier(
+                latest.get(metric).copied(),
+                sync_date,
+                BGEOMETRICS_FREE_TIER_DELAY_DAYS,
+            )
+        {
+            report.bgeometrics_outcomes.push(MetricFetchOutcome::skipped(
+                metric,
+                format!("sudah di frontier provider (delay {BGEOMETRICS_FREE_TIER_DELAY_DAYS} hari)"),
+            ));
+            continue;
+        }
+
         // Hemat kuota: riwayat sudah lengkap → cukup ambil /last.
         // Sebelum perbaikan ini, SEMUA metrik memakai fetch_full_history setiap run
         // sehingga kuota 8/jam habis sebelum endpoint terakhir (lth_realized_price,
@@ -899,12 +943,16 @@ async fn run_onchain_lane(
 
     let latest = db::latest_onchain_by_source(pool, "bgeometrics").await?;
     for (slug, metric) in bgeometrics_endpoints() {
-        let stale = latest
-            .get(metric)
-            .map(|d| (sync_date - *d).num_days() > 1)
-            .unwrap_or(true);
+        // Provider BGeometrics free tier menunda 7 hari. Bandingkan dengan frontier
+        // (hari_ini - 7), bukan dengan hari ini — kalau tidak, kondisi "stale"
+        // selalu benar dan kuota 10/jam terbakar untuk data yang tak mungkin berubah.
+        let at_frontier = onchain_at_provider_frontier(
+            latest.get(metric).copied(),
+            sync_date,
+            BGEOMETRICS_FREE_TIER_DELAY_DAYS,
+        );
 
-        if stale {
+        if !at_frontier {
             match bg_client.fetch_metric_last(pool, slug, metric).await {
                 Ok(out) => {
                     let stop =

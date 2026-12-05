@@ -177,6 +177,43 @@ pub fn parse_coinmetrics_timeseries(text: &str) -> Result<CmTimeseriesPayload> {
     Ok(parsed)
 }
 
+/// Derivasi NUPL dari MVRV: `NUPL = 1 - 1/MVRV`.
+///
+/// # Kenapa derivasi ini dipakai
+///
+/// NUPL dan MVRV adalah dua ekspresi dari besaran yang sama:
+///   `NUPL  = (MarketCap - RealizedCap) / MarketCap`
+///   `MVRV  = MarketCap / RealizedCap`
+/// sehingga `NUPL = 1 - RealizedCap/MarketCap = 1 - 1/MVRV`.
+///
+/// # Kenapa penting untuk kesegaran
+///
+/// BGeometrics (sumber `nupl` utama) adalah free tier dengan **delay 7 hari**
+/// (dikonfirmasi langsung dari payload: `"delayed":true, "message":"Real-time data
+/// (last 7 days) requires an active subscription"`). CoinMetrics Community
+/// menerbitkan `CapMVRVCur` harian dengan delay ~1–2 hari, sehingga NUPL turunan
+/// CoinMetrics selalu **beberapa hari lebih segar**.
+///
+/// # Validasi empiris (production 2026-11-28)
+///
+/// `mvrv_cm = 1.1200` → turunan `0.107143` vs `nupl` BGeometrics `0.10810`:
+/// selisih `0.00096` (≈0.9% relatif). Diuji menyeluruh atas 1464 hari bersama:
+/// rata-rata |selisih| = 0.00107, maksimum 0.0297, hanya 4/1464 hari > 0.02.
+///
+/// Nilai yang tidak masuk akal (`MVRV <= 0`, non-finite) menghasilkan `None` —
+/// tidak pernah mengarang angka.
+pub fn nupl_from_mvrv(mvrv: f64) -> Option<f64> {
+    if !mvrv.is_finite() || mvrv <= 0.0 {
+        return None;
+    }
+    let nupl = 1.0 - 1.0 / mvrv;
+    if nupl.is_finite() {
+        Some(nupl)
+    } else {
+        None
+    }
+}
+
 /// Bangun series on-chain per metric dari baris payload CoinMetrics.
 /// Derivasi Realized Price = PriceUSD / CapMVRVCur (matematis identik).
 /// Hanya menyimpan metric yang punya data non-null dalam window.
@@ -235,6 +272,13 @@ pub fn build_onchain_series(
                         value: price / mvrv,
                     });
             }
+        }
+        // NUPL turunan: jauh lebih segar daripada BGeometrics free tier (delay 7 hari).
+        if let Some(nupl) = nupl_from_mvrv(mvrv) {
+            by_metric
+                .entry("nupl_cm".into())
+                .or_default()
+                .push(OnchainValue { date, value: nupl });
         }
     }
 

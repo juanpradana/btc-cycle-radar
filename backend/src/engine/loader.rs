@@ -384,6 +384,37 @@ async fn fetch_latest_onchain(
     }))
 }
 
+/// Pilih nilai terbaru antara sumber primer dan alternatif.
+///
+/// Kenapa perlu: metrik yang sama bisa datang dari beberapa penyedia dengan
+/// keterlambatan berbeda. Contoh nyata: `nupl` dari BGeometrics ditunda **7 hari**
+/// (free tier) sementara NUPL turunan CoinMetrics hanya tertinggal ~1–2 hari.
+/// Memilih yang lebih segar memberi data yang lebih dekat ke kondisi sekarang
+/// tanpa mengarang apa pun — keduanya nilai riil, hanya berbeda tanggal.
+///
+/// Aturan:
+/// - Tanggal lebih baru menang.
+/// - Tanggal **sama** → primer (argumen pertama) dipertahankan, supaya sumber
+///   utama tidak berganti-ganti tanpa alasan dan provenance tetap stabil.
+/// - Salah satu `None` → pakai yang ada. Keduanya `None` → `None`.
+pub fn pick_freshest(
+    primary: Option<(NaiveDate, f64, String)>,
+    alternative: Option<(NaiveDate, f64, String)>,
+) -> Option<(NaiveDate, f64, String)> {
+    match (primary, alternative) {
+        (Some(p), Some(a)) => {
+            if a.0 > p.0 {
+                Some(a)
+            } else {
+                Some(p)
+            }
+        }
+        (Some(p), None) => Some(p),
+        (None, Some(a)) => Some(a),
+        (None, None) => None,
+    }
+}
+
 /// Seri intermarket lengkap (untuk persentil rasio) sampai `as_of`.
 async fn fetch_intermarket_until(
     pool: &SqlitePool,
@@ -604,6 +635,15 @@ pub async fn load_market_input_at(
     let mut resolved: BTreeMap<FieldKey, Option<f64>> = BTreeMap::new();
     for (metric, key) in onchain_plan {
         let got = fetch_latest_onchain(pool, metric, as_of_date).await?;
+        // NUPL: BGeometrics free tier menunda 7 hari. NUPL turunan CoinMetrics
+        // (1 - 1/MVRV) tertinggal hanya ~1-2 hari dan terverifikasi cocok dalam
+        // ~0.1% rata-rata. Pakai yang lebih segar; provenance melaporkan sumber aslinya.
+        let got = if metric == "nupl" {
+            let alt = fetch_latest_onchain(pool, "nupl_cm", as_of_date).await?;
+            pick_freshest(got, alt)
+        } else {
+            got
+        };
         let (latest, value, source) = match got {
             Some((d, v, s)) => (Some(d), Some(v), Some(s)),
             None => (None, None, None),

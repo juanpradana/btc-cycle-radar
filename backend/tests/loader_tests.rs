@@ -180,13 +180,25 @@ async fn seed_candles(pool: &SqlitePool, start: NaiveDate, count: usize, base_pr
 }
 
 async fn seed_onchain(pool: &SqlitePool, metric: &str, start: NaiveDate, count: usize, base_val: f64) {
+    seed_onchain_source(pool, metric, "test", start, count, base_val).await
+}
+
+async fn seed_onchain_source(
+    pool: &SqlitePool,
+    metric: &str,
+    source: &str,
+    start: NaiveDate,
+    count: usize,
+    base_val: f64,
+) {
     for i in 0..count {
         let d = start + Duration::days(i as i64);
         let val = base_val * (1.0 + (i as f64 * 0.01).sin() * 0.05);
-        query("INSERT INTO onchain_daily (metric, date, value, source) VALUES (?, ?, ?, 'test')")
+        query("INSERT INTO onchain_daily (metric, date, value, source) VALUES (?, ?, ?, ?)")
             .bind(metric)
             .bind(d.format("%Y-%m-%d").to_string())
             .bind(val)
+            .bind(source)
             .execute(pool)
             .await
             .expect("seed onchain");
@@ -464,6 +476,107 @@ async fn test_as_of_default_must_not_hide_global_staleness() {
         loaded.is_stale,
         "data OHLCV 7 hari basi harus menandai keseluruhan input sebagai stale"
     );
+}
+
+#[tokio::test]
+async fn test_nupl_prefers_fresher_coinmetrics_derivation() {
+    // BGeometrics free tier menunda 7 hari; CoinMetrics ~2 hari. Loader WAJIB
+    // memakai yang lebih segar, bukan yang lebih dulu terdaftar.
+    use btc_cycle_radar::engine::loader::pick_freshest;
+    let a = (
+        NaiveDate::from_ymd_opt(2026, 11, 28).expect("valid"),
+        0.108,
+        "bgeometrics".to_string(),
+    );
+    let b = (
+        NaiveDate::from_ymd_opt(2026, 12, 3).expect("valid"),
+        0.107,
+        "coinmetrics".to_string(),
+    );
+    let chosen = pick_freshest(Some(a), Some(b)).expect("harus ada pilihan");
+    assert_eq!(chosen.2, "coinmetrics", "sumber lebih segar harus menang");
+    assert_eq!(chosen.0, NaiveDate::from_ymd_opt(2026, 12, 3).expect("valid"));
+}
+
+#[tokio::test]
+async fn test_pick_freshest_handles_missing_and_ties() {
+    use btc_cycle_radar::engine::loader::pick_freshest;
+    let d1 = NaiveDate::from_ymd_opt(2026, 12, 1).expect("valid");
+
+    // Hanya satu tersedia
+    assert_eq!(
+        pick_freshest(Some((d1, 1.0, "a".to_string())), None).map(|x| x.2),
+        Some("a".to_string())
+    );
+    assert_eq!(
+        pick_freshest(None, Some((d1, 2.0, "b".to_string()))).map(|x| x.2),
+        Some("b".to_string())
+    );
+    assert!(pick_freshest(None, None).is_none());
+
+    // Tanggal sama → primary (argumen pertama) dipertahankan agar sumber utama
+    // tidak berganti-ganti tanpa alasan.
+    let tie = pick_freshest(
+        Some((d1, 1.0, "primary".to_string())),
+        Some((d1, 2.0, "secondary".to_string())),
+    );
+    assert_eq!(tie.map(|x| x.2), Some("primary".to_string()));
+}
+
+#[tokio::test]
+async fn test_load_market_input_uses_fresher_nupl_and_reports_source() {
+    let (pool, _tmp) = setup_test_db().await;
+    let total_days = 2500usize;
+    let today = chrono::Utc::now().date_naive();
+    let start = today - Duration::days((total_days - 1) as i64);
+    seed_candles(&pool, start, total_days, 20_000.0).await;
+
+    // BGeometrics NUPL berhenti 7 hari lalu (situasi produksi nyata).
+    let bg_days = total_days - 7;
+    seed_onchain(&pool, "nupl", start, bg_days, 0.2).await;
+    // CoinMetrics NUPL turunan tersedia sampai hari ini.
+    seed_onchain_source(&pool, "nupl_cm", "coinmetrics", start, total_days, 0.21).await;
+
+    let loaded = load_market_input(&pool, None, 1000).await.expect("load");
+
+    let nupl_field = loaded
+        .fields
+        .iter()
+        .find(|f| f.field == "nupl")
+        .expect("field nupl harus ada");
+
+    assert_eq!(
+        nupl_field.source.as_deref(),
+        Some("coinmetrics"),
+        "harus memakai sumber yang lebih segar, bukan BGeometrics yang 7 hari tertinggal"
+    );
+    assert_eq!(
+        nupl_field.staleness_days,
+        Some(0),
+        "data CoinMetrics sampai hari ini harus dilaporkan segar"
+    );
+    assert!(!nupl_field.is_stale, "NUPL tidak boleh ditandai stale");
+    assert!(loaded.input.nupl.is_some());
+}
+
+#[tokio::test]
+async fn test_load_market_input_falls_back_to_bgeometrics_when_fresher() {
+    // Kebalikannya juga harus benar: kalau BGeometrics lebih segar, pakai itu.
+    let (pool, _tmp) = setup_test_db().await;
+    let total_days = 2500usize;
+    let today = chrono::Utc::now().date_naive();
+    let start = today - Duration::days((total_days - 1) as i64);
+    seed_candles(&pool, start, total_days, 20_000.0).await;
+    seed_onchain_source(&pool, "nupl", "bgeometrics", start, total_days, 0.2).await;
+    seed_onchain_source(&pool, "nupl_cm", "coinmetrics", start, total_days - 10, 0.21).await;
+
+    let loaded = load_market_input(&pool, None, 1000).await.expect("load");
+    let nupl_field = loaded
+        .fields
+        .iter()
+        .find(|f| f.field == "nupl")
+        .expect("field nupl");
+    assert_eq!(nupl_field.source.as_deref(), Some("bgeometrics"));
 }
 
 #[tokio::test]

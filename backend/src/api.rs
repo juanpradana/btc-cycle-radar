@@ -45,6 +45,8 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/api/v1/meta", get(meta))
+        // Status kesegaran tiap lane sinkronisasi — untuk monitoring/alerting.
+        .route("/api/v1/sync-status", get(get_sync_status))
         // Harga spot realtime (cache TTL pendek) — dipisah dari valuasi agar UI
         // bisa polling cepat tanpa memicu perhitungan 19 indikator setiap kali.
         .route("/api/v1/spot", get(get_spot))
@@ -135,6 +137,51 @@ async fn meta(State(state): State<Arc<AppState>>) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
     }))
     .into_response()
+}
+
+/// GET /api/v1/sync-status — kesegaran setiap lane sinkronisasi.
+///
+/// Berguna untuk monitoring: apakah lane fast/onchain/coinmetrics berjalan
+/// tepat jadwal, atau terjebak/hang. Membaca `last_sync_*` dari `app_meta`.
+async fn get_sync_status(
+    State(state): State<Arc<AppState>>,
+) -> Response {
+    let pool = &state.pool;
+    let now = chrono::Utc::now();
+
+    let lanes = [
+        ("fast", crate::schedule::SyncLane::Fast),
+        ("onchain", crate::schedule::SyncLane::Onchain),
+        ("coinmetrics", crate::schedule::SyncLane::CoinMetrics),
+    ];
+    let intervals = crate::schedule::LaneIntervals::from_config(&state.cfg);
+
+    let mut statuses = Vec::new();
+    for (lane, lane_id) in lanes {
+        let interval = intervals.for_lane(lane_id);
+        let key = format!("last_sync_{}", lane);
+        let last_run = db::get_meta(pool, &key).await.ok().flatten();
+        let last_ts: Option<i64> = last_run.and_then(|s| s.parse().ok());
+        let age_sec = last_ts.map(|ts| (now.timestamp() - ts).max(0));
+        let overdue = age_sec.map(|a| a > interval).unwrap_or(true);
+        statuses.push(json!({
+            "lane": lane,
+            "interval_seconds": interval,
+            "last_run_epoch": last_ts,
+            "age_seconds": age_sec,
+            "overdue": overdue,
+        }));
+    }
+
+    // Ringkasan cepat untuk health check: apakah ada lane yang overdue?
+    let any_overdue = statuses.iter().any(|s| s["overdue"].as_bool().unwrap_or(false));
+
+    let body = json!({
+        "ok": !any_overdue,
+        "checked_at": now.to_rfc3339(),
+        "lanes": statuses,
+    });
+    (if any_overdue { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(body)).into_response()
 }
 
 /// GET /api/v1/spot — harga spot BTC realtime (cache TTL pendek).

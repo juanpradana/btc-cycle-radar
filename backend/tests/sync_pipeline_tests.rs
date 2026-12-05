@@ -12,10 +12,15 @@ use chrono::{NaiveDate, Utc};
 use std::collections::HashMap;
 
 #[test]
-fn test_yahoo_standard_symbols_only_dxy_fallback() {
+fn test_yahoo_standard_symbols_empty_no_dxy() {
+    // DXY dihapus: tidak dipakai indikator manapun dan Yahoo selalu 429 dari IP
+    // cloud (dulu 288 request gagal/hari). Fallback XAU/GSPC tetap ada di
+    // sync_intermarket, tapi hanya dipanggil saat sumber primer gagal.
     let symbols = yahoo_standard_symbols();
-    assert_eq!(symbols.len(), 1);
-    assert_eq!(symbols[0], ("DX-Y.NYB", "DXY"));
+    assert!(
+        symbols.is_empty(),
+        "DXY tidak boleh di-fetch rutin; simbol={symbols:?}"
+    );
 }
 
 #[test]
@@ -288,7 +293,7 @@ fn test_sync_plan_includes_bgeometrics_without_api_key() {
     let plan = build_sync_plan(&cfg);
     assert!(plan.bgeometrics, "BGeometrics harus termasuk walau tanpa API key");
     assert!(plan.coinmetrics, "CoinMetrics selalu included");
-    assert_eq!(plan.intermarket.len(), 3, "XAU, GSPC, DXY");
+    assert_eq!(plan.intermarket.len(), 2, "XAU, GSPC (DXY dihapus)");
     assert_eq!(plan.bgeometrics_slugs.len(), 8, "8 endpoint terverifikasi");
 }
 

@@ -206,8 +206,9 @@ pub fn should_derive_lth_realized_pl_ratio() -> bool {
 /// Daftar simbol intermarket yang di-fetch oleh sync.
 /// (query_symbol, internal_symbol) tetap untuk kompatibilitas dengan plan/test;
 /// worker intermarket memakai FRED SP500 + Binance PAXG (tidak Yahoo untuk XAU/GSPC).
+/// DXY dihapus: tidak dipakai indikator manapun, Yahoo 429 spam 288×/hari.
 pub fn yahoo_standard_symbols() -> Vec<(&'static str, &'static str)> {
-    vec![("DX-Y.NYB", "DXY")]
+    vec![]
 }
 
 /// Simbol internal yang di-fetch oleh sumber non-Yahoo.
@@ -721,11 +722,10 @@ pub async fn sync_intermarket(
         }
     }
 
-    // --- DXY + fallback Yahoo (best-effort) ---
-    let yahoo_client = crate::intermarket::yahoo::YahooFinanceClient::default_client(http.clone());
-    let yahoo_range = if full_history { "5y" } else { "1mo" };
-
-    // Fallback XAU/GSPC: hanya kalau primary gagal / nol baris.
+    // --- Fallback Yahoo: hanya saat primer gagal ---
+    // DXY dihapus permanen (tidak dipakai indikator manapun; dulu di-fetch tiap
+    // 5 menit dan selalu 429 → 288 request gagal/hari tanpa manfaat).
+    // XAU/GSPC tetap punya fallback, tapi hanya dipanggil bila Binance/FRED gagal.
     let xau_needs_fallback = out
         .iter()
         .find(|(s, _, _)| s == "XAU")
@@ -737,38 +737,38 @@ pub async fn sync_intermarket(
         .map(|(_, rows, err)| *rows == 0 || err.is_some())
         .unwrap_or(true);
 
-    for (query, symbol, needs) in [
-        ("GC=F", "XAU", xau_needs_fallback),
-        ("^GSPC", "GSPC", gspc_needs_fallback),
-        ("DX-Y.NYB", "DXY", true),
-    ] {
-        if !needs {
-            continue;
-        }
-        match yahoo_client
-            .fetch_and_save(pool, query, symbol, yahoo_range)
-            .await
-        {
-            Ok(rows) => {
-                if symbol == "DXY" {
-                    out.push((symbol.into(), rows, None));
-                } else if rows > 0 {
-                    // fallback berhasil: perbarui entri
+    if xau_needs_fallback || gspc_needs_fallback {
+        let yahoo_client = crate::intermarket::yahoo::YahooFinanceClient::default_client(http.clone());
+        let yahoo_range = if full_history { "5y" } else { "1mo" };
+
+        for (query, symbol, needs) in [
+            ("GC=F", "XAU", xau_needs_fallback),
+            ("^GSPC", "GSPC", gspc_needs_fallback),
+        ] {
+            if !needs {
+                continue;
+            }
+            match yahoo_client
+                .fetch_and_save(pool, query, symbol, yahoo_range)
+                .await
+            {
+                Ok(rows) if rows > 0 => {
                     if let Some(entry) = out.iter_mut().find(|(s, _, _)| s == symbol) {
                         entry.1 = rows;
                     } else {
                         out.push((symbol.into(), rows, None));
                     }
-                } else if let Some(entry) = out.iter_mut().find(|(s, _, _)| s == symbol) {
-                    entry.2 = Some(format!("yahoo {query}: 0 rows"));
                 }
-            }
-            Err(e) => {
-                if symbol == "DXY" {
-                    out.push((symbol.into(), 0, Some(format!("yahoo {query}: {e}"))));
-                } else if let Some(entry) = out.iter_mut().find(|(s, _, _)| s == symbol) {
-                    let prev = entry.2.clone().unwrap_or_default();
-                    entry.2 = Some(format!("{prev}; yahoo {query}: {e}"));
+                Ok(_) => {
+                    if let Some(entry) = out.iter_mut().find(|(s, _, _)| s == symbol) {
+                        entry.2 = Some(format!("yahoo {query}: 0 rows"));
+                    }
+                }
+                Err(e) => {
+                    if let Some(entry) = out.iter_mut().find(|(s, _, _)| s == symbol) {
+                        let prev = entry.2.clone().unwrap_or_default();
+                        entry.2 = Some(format!("{prev}; yahoo {query}: {e}"));
+                    }
                 }
             }
         }

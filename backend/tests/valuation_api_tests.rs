@@ -432,3 +432,35 @@ async fn test_indicators_endpoint_as_of_param() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json.get("as_of").and_then(|v| v.as_str()), Some("2023-06-15"));
 }
+
+#[tokio::test]
+async fn test_sync_status_reports_overdue_503_then_200_when_fresh() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("sync_status_test.db");
+    let url = format!("sqlite://{}", db_path.display().to_string().replace('\\', "/"));
+    let pool = db::connect(&url).await.expect("connect");
+
+    let cfg = test_config(100);
+    let state = Arc::new(AppState::new(pool.clone(), cfg, reqwest::Client::new()));
+    let app = router(state);
+
+    // Belum pernah sync → wajib 503 + overdue=true
+    let (status, json) = get_json(&app, "/api/v1/sync-status").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json.get("ok").and_then(|v| v.as_bool()), Some(false));
+
+    // Tandai ketiga lane baru saja berjalan
+    let now_epoch = chrono::Utc::now().timestamp().to_string();
+    for lane in ["fast", "onchain", "coinmetrics"] {
+        db::set_meta(&pool, &format!("last_sync_{lane}"), &now_epoch)
+            .await
+            .expect("set meta");
+    }
+
+    let (status2, json2) = get_json(&app, "/api/v1/sync-status").await;
+    assert_eq!(status2, StatusCode::OK);
+    assert_eq!(json2.get("ok").and_then(|v| v.as_bool()), Some(true));
+    let lanes = json2.get("lanes").and_then(|v| v.as_array()).expect("lanes");
+    assert_eq!(lanes.len(), 3);
+    assert!(lanes.iter().all(|l| l.get("overdue").and_then(|v| v.as_bool()) == Some(false)));
+}

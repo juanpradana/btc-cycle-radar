@@ -134,6 +134,23 @@ pub fn lanes_due(
     out
 }
 
+/// Apakah lane dianggap **terlambat** untuk keperluan monitoring?
+///
+/// Kenapa butuh toleransi: layar tick container berjalan tiap `SYNC_TICK_SECONDS`
+/// (default 60 detik), jadi lane berinterval 300 detik memang baru dijalankan
+/// antara 300–360 detik setelah tick sebelumnya. Tanpa toleransi, endpoint status
+/// akan melaporkan "overdue" ~20% waktu dan monitoring berkedip (flapping) —
+/// alarm palsu yang membuat operator berhenti mempercayai alert.
+///
+/// Toleransi = 2× tick (cukup menutup jeda tidur + waktu eksekusi).
+pub fn lane_is_overdue(age_seconds: Option<i64>, interval_seconds: i64, tick_seconds: i64) -> bool {
+    let grace = tick_seconds.max(1) * 2;
+    match age_seconds {
+        None => true,                                  // belum pernah jalan
+        Some(a) => a > interval_seconds + grace,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +283,17 @@ mod tests {
             &intervals,
         );
         assert_eq!(due.len(), 3, "lane yang belum pernah jalan harus dijalankan");
+    }
+
+    #[test]
+    fn overdue_allows_tick_granularity_to_prevent_flapping() {
+        // Tick container 60 detik → lane berinterval 300s wajar baru jalan di detik 350.
+        // Tidak boleh dianggap terlambat.
+        assert!(!lane_is_overdue(Some(305), 300, 60));
+        assert!(!lane_is_overdue(Some(420), 300, 60), "300 + 2*60 masih dalam toleransi");
+        // Lewat grace (421+) → benar-benar macet / cron mati.
+        assert!(lane_is_overdue(Some(421), 300, 60));
+        // Belum pernah jalan sama sekali → terlambat.
+        assert!(lane_is_overdue(None, 300, 60));
     }
 }

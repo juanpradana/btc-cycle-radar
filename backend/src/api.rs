@@ -155,15 +155,31 @@ async fn get_sync_status(
         ("coinmetrics", crate::schedule::SyncLane::CoinMetrics),
     ];
     let intervals = crate::schedule::LaneIntervals::from_config(&state.cfg);
+    let tick_seconds: i64 = std::env::var("SYNC_TICK_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60);
 
     let mut statuses = Vec::new();
     for (lane, lane_id) in lanes {
         let interval = intervals.for_lane(lane_id);
         let key = format!("last_sync_{}", lane);
-        let last_run = db::get_meta(pool, &key).await.ok().flatten();
+        let last_run = match db::get_meta(pool, &key).await {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({
+                        "ok": false,
+                        "error": format!("database unavailable: {e}"),
+                    })),
+                )
+                    .into_response();
+            }
+        };
         let last_ts: Option<i64> = last_run.and_then(|s| s.parse().ok());
         let age_sec = last_ts.map(|ts| (now.timestamp() - ts).max(0));
-        let overdue = age_sec.map(|a| a > interval).unwrap_or(true);
+        let overdue = crate::schedule::lane_is_overdue(age_sec, interval, tick_seconds);
         statuses.push(json!({
             "lane": lane,
             "interval_seconds": interval,

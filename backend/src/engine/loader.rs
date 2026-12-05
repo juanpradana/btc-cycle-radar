@@ -769,10 +769,14 @@ pub async fn load_market_input_at(
         .collect();
     if !onchain_lag_fields.is_empty() {
         let max_lag = onchain_lag_fields.iter().map(|(_, d)| *d).max().unwrap_or(0);
+        // Sebutkan field mana yang tertunda, bukan sekadar "metrik psikologi".
+        // Sebelumnya pesan ini selalu menyebut NUPL padahal NUPL kini diambil dari
+        // CoinMetrics yang lebih segar — menyesatkan pembaca.
+        let lagging: Vec<&str> = onchain_lag_fields.iter().map(|(f, _)| *f).collect();
         warnings.push(format!(
-            "Data on-chain BGeometrics (tier publik gratis) mengalami delay terstruktur provider ~{max_lag} hari (terbaru: {}). Metrik psikologi mencerminkan kondisi {} hari lalu.",
-            fields.iter().find(|f| f.field == "nupl").and_then(|f| f.latest_date.as_deref()).unwrap_or("?"),
-            max_lag
+            "Data on-chain BGeometrics (tier publik gratis) menunda {max_lag} hari. \
+             Field yang tertunda: {}. Nilai yang ditampilkan mencerminkan kondisi {max_lag} hari lalu.",
+            lagging.join(", ")
         ));
     }
 

@@ -220,41 +220,78 @@
     background: var(--bg-100); box-shadow: var(--shadow-card);
     border-radius: var(--radius-xl); padding: 1.15rem 1.25rem; margin-bottom: 1.5rem;
   }
-  .liq-head { display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:.9rem; }
-  .liq-head h3 { font-size:.95rem; color:var(--fg-0); font-weight:600; letter-spacing:-.012em; }
-  .liq-head p { font-size:.74rem; color:var(--fg-200); margin-top:.2rem; max-width:62ch; line-height:1.45; }
+  .liq-head { display:flex; justify-content:space-between; align-items:flex-start; gap:.85rem; flex-wrap:wrap; margin-bottom:.75rem; }
+  .liq-head h3 { font-size:.95rem; color:var(--fg-0); font-weight:600; letter-spacing:-.012em; display:flex; align-items:center; gap:.45rem; flex-wrap:wrap; }
+  .liq-head p { font-size:.75rem; color:var(--fg-200); margin-top:.22rem; max-width:60ch; line-height:1.45; }
   .liq-controls { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; }
-  .liq-canvas-wrap { position:relative; width:100%; height:400px; }
-  .liq-canvas-wrap canvas { display:block; width:100%; height:100%; border-radius:var(--radius-md); }
+  .liq-controls .chart-select, .liq-controls .chart-btn { min-height:32px; }
+  .liq-controls > .chart-btn {
+    background:rgba(59,130,246,.12); color:#bfdbfe;
+    box-shadow:inset 0 0 0 1px rgba(96,165,250,.28); padding:.25rem .68rem;
+  }
+  .liq-controls > .chart-btn:hover { background:rgba(59,130,246,.24); color:#fff; }
+  .liq-inspect {
+    display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;
+    padding:.42rem .68rem; margin-bottom:.5rem; border-radius:var(--radius-md);
+    background:#080d18; box-shadow:inset 0 0 0 1px var(--border-100);
+    font-size:.73rem; color:var(--fg-200); font-variant-numeric:tabular-nums; min-height:30px;
+  }
+  .liq-inspect strong { color:var(--fg-0); font-weight:600; }
+  .liq-inspect .b { color:var(--success-400); font-weight:600; }
+  .liq-inspect .a { color:var(--danger-400); font-weight:600; }
+  .liq-canvas-wrap {
+    position:relative; width:100%; height:390px;
+    background:#080d18; border-radius:var(--radius-lg);
+    box-shadow:inset 0 0 0 1px var(--border-100); overflow:hidden;
+  }
+  .liq-canvas-wrap canvas { display:block; width:100%; height:100%; touch-action:pan-y; cursor:crosshair; }
   .liq-tooltip {
-    position:absolute; pointer-events:none; z-index:5; padding:.4rem .55rem;
-    background:rgba(10,15,26,.96); box-shadow:0 0 0 1px var(--border-200);
-    border-radius:var(--radius-sm); font-size:.68rem; line-height:1.45;
-    color:var(--fg-50); white-space:nowrap; transform:translate(-50%,-115%);
+    position:absolute; pointer-events:none; z-index:5; padding:.42rem .6rem;
+    background:rgba(8,13,24,.96); box-shadow:0 0 0 1px var(--border-200), 0 6px 16px rgba(0,0,0,.45);
+    border-radius:var(--radius-sm); font-size:.72rem; line-height:1.45;
+    color:var(--fg-50); white-space:nowrap;
   }
   .liq-tooltip b { color:#fff; font-variant-numeric:tabular-nums; }
-  .liq-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(158px,1fr)); gap:.7rem; margin-top:1rem; }
-  .liq-stat { background:rgba(255,255,255,.02); box-shadow:var(--shadow-border); border-radius:var(--radius-md); padding:.62rem .75rem; }
-  .liq-stat .k { font-size:.6rem; text-transform:uppercase; letter-spacing:.07em; color:var(--fg-300); font-weight:600; }
-  .liq-stat .v { font-size:1.02rem; font-weight:650; color:var(--fg-0); font-variant-numeric:tabular-nums; margin-top:.18rem; letter-spacing:-.02em; }
-  .liq-stat .s { font-size:.62rem; color:var(--fg-300); margin-top:.12rem; font-variant-numeric:tabular-nums; }
+  .liq-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:.65rem; margin-top:.9rem; }
+  .liq-stat { background:rgba(255,255,255,.022); box-shadow:var(--shadow-border); border-radius:var(--radius-md); padding:.65rem .78rem; }
+  .liq-stat .k { font-size:.63rem; text-transform:uppercase; letter-spacing:.06em; color:var(--fg-300); font-weight:600; }
+  .liq-stat .v { font-size:1.06rem; font-weight:650; color:var(--fg-0); font-variant-numeric:tabular-nums; margin-top:.16rem; letter-spacing:-.02em; }
+  .liq-stat .s { font-size:.7rem; color:var(--fg-200); margin-top:.14rem; font-variant-numeric:tabular-nums; line-height:1.35; }
   .liq-stat.bid .v { color:var(--success-400); }
   .liq-stat.ask .v { color:var(--danger-400); }
-  .liq-legend { display:flex; gap:1rem; flex-wrap:wrap; margin-top:.7rem; font-size:.68rem; color:var(--fg-200); padding-top:.6rem; border-top:1px solid var(--border-100); }
-  .liq-legend span { display:inline-flex; align-items:center; gap:.32rem; }
-  .liq-legend .sw { width:.72rem; height:.72rem; border-radius:.15rem; display:inline-block; }
-  .liq-venues { display:flex; gap:.45rem; flex-wrap:wrap; margin-top:.75rem; }
+  .liq-legend { display:flex; gap:.55rem 1rem; flex-wrap:wrap; margin-top:.75rem; font-size:.72rem; color:var(--fg-200); padding-top:.65rem; border-top:1px solid var(--border-100); }
+  .liq-legend span { display:inline-flex; align-items:center; gap:.35rem; }
+  .liq-legend .sw { width:.72rem; height:.72rem; border-radius:.18rem; display:inline-block; }
+  .liq-venues { display:flex; gap:.4rem; flex-wrap:wrap; margin-top:.65rem; }
   .venue-chip {
-    display:inline-flex; align-items:center; gap:.32rem; font-size:.62rem; font-weight:600;
-    padding:.22rem .5rem; border-radius:var(--radius-full);
+    display:inline-flex; align-items:center; gap:.32rem; font-size:.67rem; font-weight:600;
+    padding:.24rem .52rem; border-radius:var(--radius-full);
     box-shadow:inset 0 0 0 1px var(--border-200); color:var(--fg-200);
+    font-variant-numeric:tabular-nums;
   }
-  .venue-chip .st { width:.42rem; height:.42rem; border-radius:50%; }
+  .venue-chip .st { width:.44rem; height:.44rem; border-radius:50%; }
   .venue-chip.ok .st { background:var(--success-400); }
   .venue-chip.bad .st { background:var(--danger-400); }
   .venue-chip.bad { color:var(--danger-300); }
-  .liq-empty { display:flex; align-items:center; justify-content:center; height:400px; text-align:center; padding:1.5rem; color:var(--fg-200); font-size:.82rem; line-height:1.6; }
+  .liq-note { margin-top:.65rem; font-size:.72rem; color:var(--fg-300); }
+  .liq-note summary { cursor:pointer; color:var(--fg-200); user-select:none; }
+  .liq-note p { margin-top:.35rem; line-height:1.5; color:var(--fg-200); }
+  .liq-empty { display:flex; align-items:center; justify-content:center; height:100%; text-align:center; padding:1.5rem; color:var(--fg-200); font-size:.82rem; line-height:1.6; }
   .liq-empty code { color:var(--brand-300); font-size:.78rem; }
+  @media (max-width:640px) {
+    .liq-card { padding:.9rem; border-radius:var(--radius-lg); }
+    .liq-canvas-wrap { height:305px; }
+    .liq-controls { width:100%; }
+    .liq-controls .chart-btn-group { flex:1 1 auto; display:flex; }
+    .liq-controls .chart-btn-group .chart-btn { flex:1; text-align:center; min-height:36px; }
+    .liq-controls .chart-select { flex:1 1 38%; min-height:36px; font-size:.78rem; }
+    .liq-controls #liqRefresh { min-height:36px; padding:0 .75rem; }
+    .liq-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+    .liq-stat { padding:.55rem .62rem; }
+    .liq-stat .v { font-size:.98rem; }
+    .liq-stat .s { font-size:.66rem; }
+    .liq-tooltip { display:none !important; } /* Di ponsel pakai strip .liq-inspect di atas canvas */
+  }
 </style>
 </head>
 <body>
@@ -334,9 +371,14 @@
       <div class="liq-head">
         <div>
           <h3 id="liquidityTitle">Liquidity Heatmap · Order Book Teramati <span id="liqLiveBadge" class="live-badge hidden">LIVE</span></h3>
-          <p>Bid/ask limit order yang benar-benar terpasang di Binance Spot, Hyperliquid, Kraken &amp; OKX. Warna lebih terang = nosional lebih besar. Tidak memodelkan level likuidasi masa depan — hanya likuidasi yang benar-benar tereksekusi, dan Binance hanya mempublikasikan order likuidasi terbesar per detik (angka = lantai, bukan total).</p>
+          <p>Dinding limit order riil (Binance Spot, Hyperliquid, Kraken &amp; OKX) — lebih terang = likuiditas lebih besar.</p>
         </div>
         <div class="liq-controls" role="group" aria-label="Kontrol heatmap likuiditas">
+          <div class="chart-btn-group" aria-label="Zoom pita harga">
+            <button class="chart-btn active" type="button" data-liq-zoom="0.02" onclick="setLiqZoom(0.02, this)">±2%</button>
+            <button class="chart-btn" type="button" data-liq-zoom="0.04" onclick="setLiqZoom(0.04, this)">±4%</button>
+            <button class="chart-btn" type="button" data-liq-zoom="0" onclick="setLiqZoom(0, this)">Semua</button>
+          </div>
           <select id="liqWindow" class="chart-select" aria-label="Jendela waktu heatmap">
             <option value="15m">15 menit</option>
             <option value="1h" selected>1 jam</option>
@@ -344,15 +386,17 @@
             <option value="24h">24 jam</option>
           </select>
           <select id="liqVenue" class="chart-select" aria-label="Bursa heatmap">
-            <option value="all">Gabungan semua bursa</option>
+            <option value="all">Semua bursa</option>
             <option value="binance_spot">Binance Spot</option>
             <option value="hyperliquid">Hyperliquid</option>
             <option value="kraken">Kraken</option>
-            <option value="okx">OKX Perpetual</option>
+            <option value="okx">OKX Perp</option>
           </select>
           <button id="liqRefresh" class="chart-btn" type="button">Segarkan</button>
         </div>
       </div>
+
+      <div id="liqInspectBar" class="liq-inspect" aria-live="polite">Ketuk atau geser grafik untuk membaca nilai Bid / Ask tiap level harga.</div>
 
       <div id="liqCanvasWrap" class="liq-canvas-wrap">
         <canvas id="liquidityHeatmapCanvas" aria-label="Heatmap waktu dan harga kedalaman order book"></canvas>
@@ -364,13 +408,17 @@
         <div class="liq-stat"><div class="k">Status data</div><div class="v">Mengumpulkan…</div><div class="s">belum ada snapshot</div></div>
       </div>
       <div class="liq-legend">
-        <span><i class="sw" style="background:rgba(74,222,128,.7)"></i>Bid · resting buy orders</span>
-        <span><i class="sw" style="background:rgba(248,113,113,.7)"></i>Ask · resting sell orders</span>
-        <span><i class="sw" style="background:#facc15;border-radius:50%"></i>Long terlikuidasi (eksekusi riil)</span>
-        <span><i class="sw" style="background:#c084fc;border-radius:50%"></i>Short terlikuidasi (eksekusi riil)</span>
-        <span>Skala warna logaritmik · bucket harga $100</span>
+        <span><i class="sw" style="background:rgb(52,211,153)"></i>Bid (beli)</span>
+        <span><i class="sw" style="background:rgb(251,113,133)"></i>Ask (jual)</span>
+        <span><i class="sw" style="background:#facc15;border-radius:50%"></i>Likuidasi Long</span>
+        <span><i class="sw" style="background:#c084fc;border-radius:50%"></i>Likuidasi Short</span>
+        <span>Bucket $100 · skala log</span>
       </div>
       <div id="liqVenueStatus" class="liq-venues" aria-live="polite"></div>
+      <details class="liq-note">
+        <summary>Catatan sumber data &amp; batas akurasi</summary>
+        <p>Seluruh angka berasal dari order book dan eksekusi riil — tidak memodelkan level likuidasi masa depan. Binance stream <code>forceOrder</code> hanya mempublikasikan 1 order likuidasi terbesar per detik, sehingga angka likuidasi adalah batas bawah (lantai) yang teramati.</p>
+      </details>
     </section>
 
     <section class="liq-card" id="positioningCard" aria-labelledby="positioningTitle">
@@ -1641,8 +1689,17 @@ function startPolling() {
   document.getElementById('liqVenue').addEventListener('change', loadLiquidity);
   document.getElementById('liqRefresh').addEventListener('click', loadLiquidity);
   const c = document.getElementById('liquidityHeatmapCanvas');
-  c.addEventListener('mousemove', liqTooltipMove);
-  c.addEventListener('mouseleave', () => document.getElementById('liqTooltip').classList.add('hidden'));
+  c.addEventListener('pointermove', liqInspectAtEvent);
+  c.addEventListener('pointerdown', liqInspectAtEvent);
+  c.addEventListener('mouseleave', () => {
+    document.getElementById('liqTooltip').classList.add('hidden');
+    if (liqActiveSelection) {
+      liqActiveSelection = null;
+      if (liqLatest && liqLatest.data) drawLiquidityHeatmap(liqLatest.data);
+    } else if (liqLatest && liqLatest.data) {
+      resetInspectBar(liqLatest.data);
+    }
+  });
   window.addEventListener('resize', () => { if (liqLatest && liqLatest.data) drawLiquidityHeatmap(liqLatest.data); });
 }
 
@@ -1661,15 +1718,36 @@ function startPolling() {
 const LIQ_POLL_MS = 30000;
 let liqPollTimer = null;
 let liqLatest = null;
-let liqHover = null;
+let liqZoomPct = 0.02;
+
+function liqZoomFraction() {
+  return liqZoomPct;
+}
+
+function setLiqZoom(pct, btn) {
+  liqZoomPct = pct;
+  document.querySelectorAll('[data-liq-zoom]').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  if (liqLatest && liqLatest.data) drawLiquidityHeatmap(liqLatest.data);
+}
+
+function fmtClockHM(tsMs) {
+  const d = new Date(tsMs);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function fmtClockHMS(tsMs) {
+  const d = new Date(tsMs);
+  return fmtClockHM(tsMs) + ':' + String(d.getSeconds()).padStart(2, '0');
+}
 
 function fmtUsdCompact(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return '—';
   const abs = Math.abs(n);
-  if (abs >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
-  if (abs >= 1e6) return '$' + (n / 1e6).toFixed(2) + 'M';
-  if (abs >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'K';
+  if (abs >= 1e9) return '$' + (n / 1e9).toFixed(2).replace('.', ',') + 'B';
+  if (abs >= 1e6) return '$' + (n / 1e6).toFixed(2).replace('.', ',') + 'M';
+  if (abs >= 1e3) return '$' + (n / 1e3).toFixed(1).replace('.', ',') + 'K';
   return '$' + n.toFixed(0);
 }
 
@@ -1677,19 +1755,91 @@ function fmtBtc(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return '—';
   if (Math.abs(n) >= 1000) return n.toFixed(0) + ' BTC';
-  return n.toFixed(2) + ' BTC';
+  return n.toFixed(2).replace('.', ',') + ' BTC';
 }
 
-/// Warna sel heatmap. Skala logaritmik karena nosional order book sangat miring:
-/// satu tembok bisa 100× lebih besar dari bucket tetangga, dan skala linear akan
-/// membuat seluruh peta tampak hitam kecuali satu titik.
+/// Warna sel heatmap termal: kebisingan tipis menyatu gelap, likuiditas sedang
+/// tampil lembut, sedangkan tembok terbesar menyala (mint-cyan untuk Bid,
+/// coral-amber untuk Ask) agar dinding likuiditas langsung menonjol di ponsel.
 function heatColor(intensity, side) {
   const t = Math.max(0, Math.min(1, intensity));
-  // Bid: hijau; Ask: merah. Naikkan kecerahan & saturasi bersama intensitas.
-  const alpha = 0.06 + 0.9 * Math.pow(t, 0.55);
-  return side === 'bid'
-    ? `rgba(74,222,128,${alpha.toFixed(3)})`
-    : `rgba(248,113,113,${alpha.toFixed(3)})`;
+  const eased = Math.pow(t, 1.45);
+  const alpha = 0.04 + 0.92 * eased;
+  if (side === 'bid') {
+    if (t > 0.78) {
+      const k = (t - 0.78) / 0.22;
+      const r = Math.round(52 + 115 * k);
+      const g = Math.round(211 + 32 * k);
+      const b = Math.round(168 + 62 * k);
+      return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+    }
+    const r = Math.round(12 + 40 * eased);
+    const g = Math.round(135 + 76 * eased);
+    const b = Math.round(115 + 53 * eased);
+    return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+  }
+  if (t > 0.78) {
+    const k = (t - 0.78) / 0.22;
+    const r = Math.round(248 + 5 * k);
+    const g = Math.round(113 + 110 * k);
+    const b = Math.round(133 + 5 * k);
+    return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+  }
+  const r = Math.round(190 + 58 * eased);
+  const g = Math.round(52 + 61 * eased);
+  const b = Math.round(80 + 53 * eased);
+  return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+}
+
+/// Gabungkan frame berdekatan bila jumlahnya melebihi kapasitas piksel layar.
+/// Tanpa ini, 120 snapshot di layar 300px berubah menjadi garis tipis 2px yang bergetar.
+function coalesceFrames(frames, maxCols) {
+  if (frames.length <= maxCols || maxCols < 2) return frames;
+  const group = Math.ceil(frames.length / maxCols);
+  const out = [];
+  for (let i = 0; i < frames.length; i += group) {
+    const slice = frames.slice(i, i + group);
+    const n = slice.length;
+    const acc = new Map();
+    let midSum = 0, midN = 0;
+    slice.forEach(f => {
+      if (Number.isFinite(Number(f.mid_price)) && Number(f.mid_price) > 0) {
+        midSum += Number(f.mid_price);
+        midN++;
+      }
+      (f.cells || []).forEach(([p, b, a]) => {
+        const slot = acc.get(p) || [0, 0];
+        slot[0] += (b || 0) / n;
+        slot[1] += (a || 0) / n;
+        acc.set(p, slot);
+      });
+    });
+    const cells = Array.from(acc.entries())
+      .map(([p, [b, a]]) => [p, b, a])
+      .sort((x, y) => x[0] - y[0]);
+    out.push({
+      ts_ms: slice[n - 1].ts_ms,
+      mid_price: midN ? midSum / midN : null,
+      cells,
+    });
+  }
+  return out;
+}
+
+function resetInspectBar(data) {
+  const bar = document.getElementById('liqInspectBar');
+  if (!bar) return;
+  const h = data.heatmap || {};
+  const mid = Number(h.latest_mid_price);
+  const bid = h.bid_summary || {};
+  const ask = h.ask_summary || {};
+  const parts = [];
+  if (Number.isFinite(mid) && mid > 0) parts.push(`Spot <strong>$${fmtNum(mid, 0)}</strong>`);
+  if (bid.wall_price_bucket != null) parts.push(`Bid terkuat <span class="b">$${fmtNum(bid.wall_price_bucket, 0)}</span> (${fmtUsdCompact(bid.wall_notional_usd)})`);
+  if (ask.wall_price_bucket != null) parts.push(`Ask terkuat <span class="a">$${fmtNum(ask.wall_price_bucket, 0)}</span> (${fmtUsdCompact(ask.wall_notional_usd)})`);
+  bar.innerHTML = parts.length
+    ? `<span>${parts.join(' · ')}</span><span style="color:#64748b">ketuk/geser grafik</span>`
+    : 'Ketuk atau geser grafik untuk membaca nilai Bid / Ask tiap level harga.';
 }
 
 function renderLiqStats(data) {
@@ -1770,9 +1920,9 @@ function drawLiquidityHeatmap(data) {
   const canvas = document.getElementById('liquidityHeatmapCanvas');
   const empty = document.getElementById('liqEmpty');
   const h = data.heatmap || {};
-  const frames = (h.frames || []).filter(f => f.cells && f.cells.length);
+  const rawFrames = (h.frames || []).filter(f => f.cells && f.cells.length);
 
-  if (!frames.length) {
+  if (!rawFrames.length) {
     canvas.style.display = 'none';
     empty.style.display = 'flex';
     empty.innerHTML = 'Belum ada snapshot order book tersimpan.<br>' +
@@ -1783,6 +1933,7 @@ function drawLiquidityHeatmap(data) {
   }
   canvas.style.display = 'block';
   empty.style.display = 'none';
+  resetInspectBar(data);
 
   const dpr = window.devicePixelRatio || 1;
   const cssW = canvas.clientWidth || 800;
@@ -1793,13 +1944,55 @@ function drawLiquidityHeatmap(data) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
-  // Rentang harga: ambil dari seluruh frame, lalu bulatkan ke bucket $100.
+  // ---- Adaptasi ukuran layar -------------------------------------------------
+  // Ponsel bukan desktop yang diperkecil: lebar plot ~250px tidak sanggup menampilkan
+  // 120 kolom 2px maupun 57 baris harga. Panel kedalaman di kanan juga memakan ruang
+  // untuk info yang sudah ada di kartu ringkasan.
+  const narrow = cssW < 560;
+  const padL = narrow ? 54 : 66;
+  const padR = narrow ? 12 : 88;
+  const padT = narrow ? 18 : 24;
+  const padB = narrow ? 24 : 26;
+  const plotW = Math.max(40, cssW - padL - padR);
+  const plotH = Math.max(40, cssH - padT - padB);
+
+  // Gabungkan frame bila lebar tiap kolom akan < 4.5px — agar tampak mulus, bukan garis tipis.
+  const maxCols = Math.max(18, Math.floor(plotW / (narrow ? 5.0 : 4.0)));
+  const frames = coalesceFrames(rawFrames, maxCols);
+
+  // ---- Zoom harga di sekitar harga tengah ------------------------------------
+  // Pada rentang penuh ±6%, dinding terdekat hanya mendapat sebagian kecil tinggi
+  // grafik; sisanya dipakai likuiditas yang jauh dari harga. Zoom memampatkan baris
+  // ke pita yang benar-benar bisa ditembus harga dalam sesi ini.
+  const midRef = Number(h.latest_mid_price)
+    || Number(frames[frames.length - 1] && frames[frames.length - 1].mid_price)
+    || null;
+  const zoomPct = liqZoomFraction();
+  const bandLo = (Number.isFinite(midRef) && midRef > 0 && zoomPct > 0) ? midRef * (1 - zoomPct) : null;
+  const bandHi = (Number.isFinite(midRef) && midRef > 0 && zoomPct > 0) ? midRef * (1 + zoomPct) : null;
+  const inBand = (c) => bandLo == null || (c[0] >= bandLo - 0.5 && c[0] <= bandHi + 0.5);
+
+  // Normalisasi warna dihitung dari pita yang terlihat, bukan seluruh buku: tembok
+  // raksasa jauh dari harga tidak boleh membuat dinding dekat harga tampak seragam gelap.
   let lo = Infinity, hi = -Infinity, maxNotional = 0;
+  const notionals = [];
   frames.forEach(f => f.cells.forEach(c => {
+    if (!inBand(c)) return;
     lo = Math.min(lo, c[0]);
     hi = Math.max(hi, c[0]);
-    maxNotional = Math.max(maxNotional, c[1] || 0, c[2] || 0);
+    const b = c[1] || 0, a = c[2] || 0;
+    if (b > 0) notionals.push(b);
+    if (a > 0) notionals.push(a);
+    maxNotional = Math.max(maxNotional, b, a);
   }));
+  // Jangkar pada persentil ke-20 s/d ke-98 agar noise kecil redup dan tembok besar
+  // langsung menyala terang dibanding latar.
+  notionals.sort((x, y) => x - y);
+  const p20 = notionals.length ? notionals[Math.floor(notionals.length * 0.2)] : 0;
+  const p98 = notionals.length ? notionals[Math.min(notionals.length - 1, Math.floor(notionals.length * 0.98))] : maxNotional;
+  const logLow = Math.log1p(p20 * 0.5);
+  const logHigh = Math.max(logLow + 1e-6, Math.log1p(p98 || maxNotional));
+  const normIntensity = (val) => Math.max(0, Math.min(1, (Math.log1p(val) - logLow) / (logHigh - logLow)));
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
     canvas.style.display = 'none';
     empty.style.display = 'flex';
@@ -1807,45 +2000,44 @@ function drawLiquidityHeatmap(data) {
     return;
   }
 
-  const padL = 62, padR = 82, padT = 22, padB = 26;
-  const plotW = Math.max(10, cssW - padL - padR);
-  const plotH = Math.max(10, cssH - padT - padB);
   const bucket = h.bucket_usd > 0 ? h.bucket_usd : 100;
   const rows = Math.max(1, Math.round((hi - lo) / bucket) + 1);
   const rowH = plotH / rows;
+  const colW = plotW / frames.length;
 
   const priceToY = (p) => padT + plotH - ((p - lo) / bucket + 0.5) * rowH;
-  const colW = plotW / frames.length;
-  const logMax = Math.log1p(maxNotional);
 
-  // Sel heatmap
+  // Sel heatmap. Ditahan minimal 1px agar baris tetap terlihat di layar sempit.
+  const cellW = Math.max(1, colW + 0.35);
+  const cellH = Math.max(1, rowH + 0.35);
   frames.forEach((f, xi) => {
     const x = padL + xi * colW;
     f.cells.forEach(c => {
+      if (!inBand(c)) return;
       const [p, bid, ask] = c;
       const y = priceToY(p);
       if (bid > 0) {
-        ctx.fillStyle = heatColor(Math.log1p(bid) / logMax, 'bid');
-        ctx.fillRect(x, y - rowH / 2, Math.max(1, colW), Math.max(1, rowH));
+        ctx.fillStyle = heatColor(normIntensity(bid), 'bid');
+        ctx.fillRect(x, y - cellH / 2, cellW, cellH);
       }
       if (ask > 0) {
-        ctx.fillStyle = heatColor(Math.log1p(ask) / logMax, 'ask');
-        ctx.fillRect(x, y - rowH / 2, Math.max(1, colW), Math.max(1, rowH));
+        ctx.fillStyle = heatColor(normIntensity(ask), 'ask');
+        ctx.fillRect(x, y - cellH / 2, cellW, cellH);
       }
     });
   });
 
-  // Garis harga tengah (mid) per frame — hanya bagian yang terisi.
+  // Garis harga tengah (mid) per frame — hanya bagian yang terisi dan dalam pita.
   const midPts = [];
   frames.forEach((f, xi) => {
     const p = Number(f.mid_price);
-    if (Number.isFinite(p) && p > 0) {
+    if (Number.isFinite(p) && p > 0 && p >= lo - bucket && p <= hi + bucket) {
       midPts.push([padL + xi * colW + colW / 2, priceToY(p)]);
     }
   });
   if (midPts.length > 1) {
     ctx.beginPath();
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = narrow ? 2 : 1.6;
     ctx.strokeStyle = 'rgba(56,189,248,.95)';
     midPts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
     ctx.stroke();
@@ -1862,7 +2054,7 @@ function drawLiquidityHeatmap(data) {
     const frac = t1 > t0 ? (l.ts_ms - t0) / (t1 - t0) : 1;
     const x = padL + frac * plotW;
     const y = Math.max(padT, Math.min(padT + plotH, priceToY(p)));
-    const r = 1.8 + 4.2 * Math.sqrt(Math.abs(l.notional_usd || 0) / liqMax);
+    const r = (narrow ? 2.2 : 1.8) + 4.2 * Math.sqrt(Math.abs(l.notional_usd || 0) / liqMax);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = l.liquidated_side === 'long'
@@ -1874,66 +2066,135 @@ function drawLiquidityHeatmap(data) {
     ctx.stroke();
   });
 
-  // Depth profile di kanan: likuiditas snapshot terakhir per baris harga.
+  // Depth profile hanya bila ada lebar untuk itu; di ponsel kolomnya dilepas dan
+  // informasi kedalaman tetap terbaca dari kartu "tembok terkuat".
   const last = frames[frames.length - 1];
-  const profile = new Map();
-  last.cells.forEach(c => profile.set(Math.round(c[0] / bucket), [c[1] || 0, c[2] || 0]));
-  let profMax = 0;
-  profile.forEach(([b, a]) => { profMax = Math.max(profMax, b, a); });
-  if (profMax > 0) {
-    for (let r = 0; r < rows; r++) {
-      const p = lo + r * bucket;
-      const hit = profile.get(Math.round(p / bucket));
-      if (!hit) continue;
-      const y = priceToY(p);
-      const wBid = (hit[0] / profMax) * (padR - 14);
-      const wAsk = (hit[1] / profMax) * (padR - 14);
-      if (wBid > 0) {
-        ctx.fillStyle = 'rgba(74,222,128,.55)';
-        ctx.fillRect(padL + plotW + 6, y - rowH / 2, wBid, Math.max(1, rowH * 0.45));
+  if (!narrow) {
+    const profile = new Map();
+    last.cells.forEach(c => profile.set(Math.round(c[0] / bucket), [c[1] || 0, c[2] || 0]));
+    let profMax = 0;
+    profile.forEach(([b, a]) => { profMax = Math.max(profMax, b, a); });
+    if (profMax > 0) {
+      for (let r = 0; r < rows; r++) {
+        const p = lo + r * bucket;
+        const hit = profile.get(Math.round(p / bucket));
+        if (!hit) continue;
+        const y = priceToY(p);
+        const wBid = (hit[0] / profMax) * (padR - 20);
+        const wAsk = (hit[1] / profMax) * (padR - 20);
+        if (wBid > 0) {
+          ctx.fillStyle = 'rgba(74,222,128,.55)';
+          ctx.fillRect(padL + plotW + 6, y - rowH / 2, wBid, Math.max(1, rowH * 0.45));
+        }
+        if (wAsk > 0) {
+          ctx.fillStyle = 'rgba(248,113,113,.55)';
+          ctx.fillRect(padL + plotW + 6, y + (rowH * 0.05), wAsk, Math.max(1, rowH * 0.45));
+        }
       }
-      if (wAsk > 0) {
-        ctx.fillStyle = 'rgba(248,113,113,.55)';
-        ctx.fillRect(padL + plotW + 6, y + (rowH * 0.05), wAsk, Math.max(1, rowH * 0.45));
-      }
+    }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(203,213,225,.8)';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.fillText('Kedalaman', padL + plotW + 6, 4);
+  }
+
+  // Garis kisi horizontal tipis: membantu mata memetakan label harga ke baris.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(148,163,184,.09)';
+  ctx.lineWidth = 1;
+  const gridStep = Math.max(1, Math.round(rows / (narrow ? 4 : 8)));
+  for (let r = 0; r < rows; r += gridStep) {
+    const y = Math.round(priceToY(lo + r * bucket)) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Sumbu harga (kiri) — font dinaikkan & dikontraskan agar terbaca di PPI ponsel.
+  ctx.fillStyle = 'rgba(226,232,240,.92)';
+  ctx.font = (narrow ? '600 11px ' : '10px ') + 'ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let r = 0; r < rows; r += gridStep) {
+    const p = lo + r * bucket;
+    ctx.fillText('$' + fmtNum(p, 0), padL - 7, priceToY(p));
+  }
+
+  // Sumbu waktu (bawah) — format HH:MM (pakai titik dua), jumlah tick mengikuti lebar.
+  ctx.fillStyle = 'rgba(203,213,225,.85)';
+  ctx.font = (narrow ? '10.5px ' : '10px ') + 'ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const timeTicks = narrow ? 3 : 6;
+  const tStep = Math.max(1, Math.round((frames.length - 1) / timeTicks));
+  for (let i = 0; i < frames.length; i += tStep) {
+    ctx.fillText(fmtClockHM(frames[i].ts_ms), padL + i * colW + colW / 2, padT + plotH + 6);
+  }
+
+  // Penanda harga tengah terakhir — badge ditempatkan di margin sumbu Y (gaya TradingView)
+  // supaya tidak pernah menutupi sel heatmap terbaru.
+  const latestMid = Number(h.latest_mid_price);
+  if (Number.isFinite(latestMid) && latestMid >= lo - bucket && latestMid <= hi + bucket) {
+    const yMid = priceToY(latestMid);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(56,189,248,.65)';
+    ctx.beginPath();
+    ctx.moveTo(padL, yMid);
+    ctx.lineTo(padL + plotW, yMid);
+    ctx.stroke();
+    ctx.restore();
+
+    const pillTxt = '$' + fmtNum(latestMid, 0);
+    const pw = padL - 4;
+    const py = Math.max(padT, Math.min(padT + plotH - 18, yMid - 9));
+    ctx.fillStyle = '#0284c7';
+    ctx.beginPath();
+    ctx.roundRect(2, py, pw, 18, 4);
+    ctx.fill();
+    ctx.fillStyle = '#f0f9ff';
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pillTxt, 2 + pw / 2, py + 9);
+  }
+
+  // Sorotan crosshair + sel aktif bila pengguna mengetuk/mengarahkan kursor.
+  if (liqActiveSelection && liqActiveSelection.xi < frames.length) {
+    const { xi, price } = liqActiveSelection;
+    if (price >= lo - 0.5 && price <= hi + 0.5) {
+      const cx = padL + xi * colW;
+      const cy = priceToY(price);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(226,232,240,.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + colW / 2, padT);
+      ctx.lineTo(cx + colW / 2, padT + plotH);
+      ctx.moveTo(padL, cy);
+      ctx.lineTo(padL + plotW, cy);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(248,250,252,.92)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(cx + 0.5, cy - rowH / 2 + 0.5, Math.max(2, colW - 1), Math.max(2, rowH - 1));
+      ctx.restore();
     }
   }
 
-  // Sumbu harga (kiri)
-  ctx.fillStyle = 'rgba(148,163,184,.85)';
-  ctx.font = '10px ui-monospace, monospace';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  const gridStep = Math.max(1, Math.round(rows / 8));
-  for (let r = 0; r < rows; r += gridStep) {
-    const p = lo + r * bucket;
-    ctx.fillText('$' + fmtNum(p, 0), padL - 6, priceToY(p));
-  }
-
-  // Sumbu waktu (bawah)
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  const tStep = Math.max(1, Math.round(frames.length / 6));
-  for (let i = 0; i < frames.length; i += tStep) {
-    const d = new Date(frames[i].ts_ms);
-    const lbl = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    ctx.fillText(lbl, padL + i * colW + colW / 2, padT + plotH + 6);
-  }
-
-  // Label header kolom depth profile di atas bar (tidak menumpuk bar)
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = 'rgba(148,163,184,.78)';
-  ctx.font = '9.5px system-ui, sans-serif';
-  ctx.fillText('Kedalaman', padL + plotW + 6, 4);
-
-  // Simpan geometri untuk tooltip
-  liqLatest = { data, frames, lo, hi, bucket, padL, padT, plotW, plotH, colW, rowH, cssW, cssH, priceToY };
+  // Simpan geometri untuk tooltip & inspect bar
+  liqLatest = { data, frames, lo, hi, bucket, padL, padT, plotW, plotH, colW, rowH, cssW, cssH, priceToY, narrow };
 }
 
-function liqTooltipMove(ev) {
+let liqActiveSelection = null;
+
+function liqInspectAtEvent(ev) {
   if (!liqLatest) return;
   const tip = document.getElementById('liqTooltip');
+  const bar = document.getElementById('liqInspectBar');
   const canvas = document.getElementById('liquidityHeatmapCanvas');
   const rect = canvas.getBoundingClientRect();
   const x = ev.clientX - rect.left;
@@ -1949,15 +2210,38 @@ function liqTooltipMove(ev) {
   const price = g.lo + Math.round((g.padT + g.plotH - y) / g.rowH - 0.5) * g.bucket;
   const hit = f.cells.find(c => Math.abs(c[0] - price) < g.bucket / 2);
 
-  const time = new Date(f.ts_ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  tip.innerHTML =
-    `<b>$${fmtNum(price, 0)}</b> · ${time}<br>` +
-    `Bid <b>${hit ? fmtUsdCompact(hit[1]) : '—'}</b> · Ask <b>${hit ? fmtUsdCompact(hit[2]) : '—'}</b>` +
-    (f.mid_price ? `<br>Mid <b>$${fmtNum(f.mid_price, 1)}</b>` : '');
+  if (!liqActiveSelection || liqActiveSelection.xi !== xi || liqActiveSelection.price !== price) {
+    liqActiveSelection = { xi, price };
+    drawLiquidityHeatmap(g.data);
+  }
 
-  tip.style.left = (g.padL + xi * g.colW + g.colW / 2) + 'px';
-  tip.style.top = y + 'px';
+  const clock = fmtClockHMS(f.ts_ms);
+  const bidTxt = hit && hit[1] > 0 ? fmtUsdCompact(hit[1]) : '—';
+  const askTxt = hit && hit[2] > 0 ? fmtUsdCompact(hit[2]) : '—';
+  if (bar) {
+    bar.innerHTML =
+      `<span><strong>$${fmtNum(price, 0)}</strong> · ${clock}</span>` +
+      `<span>Bid <span class="b">${bidTxt}</span> · Ask <span class="a">${askTxt}</span>` +
+      (f.mid_price ? ` · Mid <strong>$${fmtNum(f.mid_price, 0)}</strong>` : '') +
+      `</span>`;
+  }
+
+  if (g.narrow) {
+    tip.classList.add('hidden');
+    return;
+  }
+  tip.innerHTML =
+    `<b>$${fmtNum(price, 0)}</b> · ${clock}<br>` +
+    `Bid <b>${bidTxt}</b> · Ask <b>${askTxt}</b>` +
+    (f.mid_price ? `<br>Mid <b>$${fmtNum(f.mid_price, 1)}</b>` : '');
   tip.classList.remove('hidden');
+  // Clamp agar tooltip tidak pernah terpotong di tepi kanan/kiri/atas kanvas.
+  const tw = tip.offsetWidth || 140;
+  const th = tip.offsetHeight || 52;
+  const left = Math.max(8, Math.min(g.cssW - tw - 8, g.padL + xi * g.colW + g.colW / 2 - tw / 2));
+  const top = y - th - 10 > 4 ? y - th - 10 : Math.min(g.cssH - th - 6, y + 14);
+  tip.style.left = left + 'px';
+  tip.style.top = top + 'px';
 }
 
 function renderPositioning(payload) {

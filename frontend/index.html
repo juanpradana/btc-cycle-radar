@@ -283,13 +283,14 @@
     .liq-canvas-wrap { height:305px; }
     .liq-controls { width:100%; }
     .liq-controls .chart-btn-group { flex:1 1 auto; display:flex; }
-    .liq-controls .chart-btn-group .chart-btn { flex:1; text-align:center; min-height:36px; }
-    .liq-controls .chart-select { flex:1 1 38%; min-height:36px; font-size:.78rem; }
-    .liq-controls #liqRefresh { min-height:36px; padding:0 .75rem; }
+    /* Target sentuh minimum 40px agar tidak salah tekan di ponsel. */
+    .liq-controls .chart-btn-group .chart-btn { flex:1; text-align:center; min-height:40px; font-size:.75rem; }
+    .liq-controls .chart-select { flex:1 1 38%; min-height:40px; font-size:.78rem; }
+    .liq-controls #liqRefresh { min-height:40px; padding:0 .8rem; font-size:.75rem; }
     .liq-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
     .liq-stat { padding:.55rem .62rem; }
     .liq-stat .v { font-size:.98rem; }
-    .liq-stat .s { font-size:.66rem; }
+    .liq-stat .s { font-size:.68rem; }
     .liq-tooltip { display:none !important; } /* Di ponsel pakai strip .liq-inspect di atas canvas */
   }
 </style>
@@ -1688,6 +1689,9 @@ function startPolling() {
   document.getElementById('liqWindow').addEventListener('change', loadLiquidity);
   document.getElementById('liqVenue').addEventListener('change', loadLiquidity);
   document.getElementById('liqRefresh').addEventListener('click', loadLiquidity);
+  document.querySelectorAll('[data-liq-zoom]').forEach(b => b.addEventListener('click', () => {
+    liqActiveSelection = null;
+  }));
   const c = document.getElementById('liquidityHeatmapCanvas');
   c.addEventListener('pointermove', liqInspectAtEvent);
   c.addEventListener('pointerdown', liqInspectAtEvent);
@@ -1831,12 +1835,14 @@ function resetInspectBar(data) {
   if (!bar) return;
   const h = data.heatmap || {};
   const mid = Number(h.latest_mid_price);
-  const bid = h.bid_summary || {};
-  const ask = h.ask_summary || {};
+  const pct = liqZoomFraction();
   const parts = [];
-  if (Number.isFinite(mid) && mid > 0) parts.push(`Spot <strong>$${fmtNum(mid, 0)}</strong>`);
-  if (bid.wall_price_bucket != null) parts.push(`Bid terkuat <span class="b">$${fmtNum(bid.wall_price_bucket, 0)}</span> (${fmtUsdCompact(bid.wall_notional_usd)})`);
-  if (ask.wall_price_bucket != null) parts.push(`Ask terkuat <span class="a">$${fmtNum(ask.wall_price_bucket, 0)}</span> (${fmtUsdCompact(ask.wall_notional_usd)})`);
+  if (Number.isFinite(mid) && mid > 0) {
+    parts.push(`Spot <strong>$${fmtNum(mid, 0)}</strong>`);
+    if (pct > 0) {
+      parts.push(`pita ${pct >= 0.01 ? '±' + Math.round(pct * 100) + '%' : ''} <strong>$${fmtNum(mid * (1 - pct), 0)}–$${fmtNum(mid * (1 + pct), 0)}</strong>`);
+    }
+  }
   bar.innerHTML = parts.length
     ? `<span>${parts.join(' · ')}</span><span style="color:#64748b">ketuk/geser grafik</span>`
     : 'Ketuk atau geser grafik untuk membaca nilai Bid / Ask tiap level harga.';
@@ -1872,7 +1878,7 @@ function renderLiqStats(data) {
     },
     {
       cls: '', k: 'Likuidasi Tereksekusi',
-      v: String(liqSum.count != null ? liqSum.count : 0),
+      v: (liqSum.count != null ? String(liqSum.count) : '0') + ' order',
       s: `long ${fmtUsdCompact(liqSum.long_usd || 0)} · short ${fmtUsdCompact(liqSum.short_usd || 0)}`,
     },
   ];
@@ -2291,6 +2297,8 @@ function renderPositioning(payload) {
 async function loadLiquidity() {
   const win = document.getElementById('liqWindow').value || '1h';
   const venue = document.getElementById('liqVenue').value || 'all';
+  // Data baru membuat pilihan sel lama tidak lagi menunjuk titik yang sama.
+  liqActiveSelection = null;
   try {
     const [heat, pos] = await Promise.all([
       fetchJSON(`${API}/api/v1/liquidity/heatmap?window=${encodeURIComponent(win)}&venue=${encodeURIComponent(venue)}`),
